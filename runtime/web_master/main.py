@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from lib.api.contracts import Identifier, ProviderName
 from lib.api.http import forwarded_headers
-from lib.config import load_config, load_project_config
+from lib.config.loader import load_config, load_project_config
 from lib.ml.sentiment import SCORE_MAX, SCORE_MIN
 
 

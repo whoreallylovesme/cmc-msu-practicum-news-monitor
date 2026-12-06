@@ -10,7 +10,7 @@ from starlette.middleware.wsgi import WSGIMiddleware
 from starlette.concurrency import run_in_threadpool
 
 from lib.api.http import forwarded_headers
-from lib.config import load_config
+from lib.config.loader import load_config
 from dashboard import create_dashboard
 from runtime.visualization.openapi import SERVICES, merge_schemas
 

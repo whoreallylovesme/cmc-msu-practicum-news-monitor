@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from lib.api.client import all_items, assert_status, call, monitoring_options, train_model, wait_job, wait_ready
 from demo.support import load_demo_config
-from lib.cli import configure_logging, write_json
+from lib.cli.helpers import configure_logging, write_json
 from lib.ml.fingerprints import label_context_fingerprint as context_fingerprint
 from lib.ml.sentiment import SCORE_MAX, SCORE_MIN
 

@@ -10,7 +10,7 @@ if str(ROOT) not in sys.path:
 
 from main import SETTINGS
 from model import prepare_assets
-from lib.cli import configure_logging, write_json
+from lib.cli.helpers import configure_logging, write_json
 
 
 def main():

@@ -186,7 +186,7 @@ def label_snapshot(config, settings, predict, output_dir):
                source_context([{"comments": [full_rows[row["id"]]]}]) for row in subset_rows)
     monitoring = {}
     if config.get("entity") is None or config.get("aliases") is None:
-        from lib.config import load_project_config
+        from lib.config.loader import load_project_config
         monitoring = load_project_config()["monitoring"]
     entity = str(config.get("entity") or monitoring["query"]).strip()
     aliases = config.get("aliases")

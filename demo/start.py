@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from demo.support import load_demo_config
-from lib.cli import configure_logging
+from lib.cli.helpers import configure_logging
 
 
 LOGGER = logging.getLogger(__name__)

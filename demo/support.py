@@ -1,6 +1,6 @@
 """Shared configuration handling for demo entry points."""
 
-from lib.cli import load_cli_config
+from lib.cli.helpers import load_cli_config
 
 
 def load_demo_config(default_path, argv=None):

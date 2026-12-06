@@ -8,6 +8,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CodeOrganizationTests(unittest.TestCase):
+    def test_all_package_initializers_are_empty(self):
+        for directory in ("lib", "runtime", "demo", "ut"):
+            for path in (ROOT / directory).rglob("__init__.py"):
+                with self.subTest(path=path.relative_to(ROOT)):
+                    self.assertEqual(path.read_bytes(), b"")
+
     def test_lib_root_contains_only_its_package_initializer(self):
         self.assertEqual([path.name for path in (ROOT / "lib").glob("*.py")], ["__init__.py"])
 
@@ -17,8 +23,8 @@ class CodeOrganizationTests(unittest.TestCase):
             "lib/api/contracts.py",
             "lib/api/http.py",
             "lib/api/teacher.py",
-            "lib/cli/__init__.py",
-            "lib/config/__init__.py",
+            "lib/cli/helpers.py",
+            "lib/config/loader.py",
             "lib/io/hashing.py",
             "lib/io/paths.py",
             "lib/io/prompts.py",
@@ -28,7 +34,7 @@ class CodeOrganizationTests(unittest.TestCase):
             "lib/ml/sentiment.py",
             "lib/ml/supervision.py",
             "lib/ml/training_sources.py",
-            "lib/news/__init__.py",
+            "lib/news/models.py",
             "demo/support.py",
             "demo/quality/evaluation.py",
         )

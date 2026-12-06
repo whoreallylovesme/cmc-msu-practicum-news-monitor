@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 from data import prepare
 from evaluation import evaluate_datasets
-from lib.cli import configure_logging, load_cli_config, write_json
+from lib.cli.helpers import configure_logging, load_cli_config, write_json
 from lib.io.paths import resolve_path
 
 

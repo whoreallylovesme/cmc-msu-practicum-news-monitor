@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from lib.api.contracts import Comment as CommentRecord
 from lib.api.contracts import Identifier, Prediction, Probabilities
-from lib.config import load_config
+from lib.config.loader import load_config
 from lib.ml.fingerprints import comment_content_hash
 
 from database import (

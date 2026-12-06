@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from lib.api.client import call, monitoring_options, wait_job, wait_ready
-from lib.cli import configure_logging, write_json
+from lib.cli.helpers import configure_logging, write_json
 
 
 LOGGER = logging.getLogger(__name__)
