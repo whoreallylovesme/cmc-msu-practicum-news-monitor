@@ -6,7 +6,7 @@ from typing import Optional
 
 import yaml
 
-from .contracts import ProjectConfig
+from ..api.contracts import ProjectConfig
 
 
 def load_config(
@@ -28,7 +28,7 @@ def load_config(
 
 def load_project_config() -> dict:
     path = Path(
-        os.environ.get("MONITORING_CONFIG", Path(__file__).resolve().parents[1] / "config.yaml")
+        os.environ.get("MONITORING_CONFIG", Path(__file__).resolve().parents[2] / "config.yaml")
     )
     values = load_config(path)
     if os.environ.get("MONITOR_DATASET_PATH"):

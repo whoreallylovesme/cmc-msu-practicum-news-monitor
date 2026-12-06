@@ -20,7 +20,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "demo/quality"), str(ROOT / "runtime/teach
 from label_demo import annotate, json_bytes, label_snapshot, source_context
 import label_demo
 from dataset_labels import fingerprint, load_dataset_snapshot
-from lib.teacher_contracts import TeacherComment, input_hash
+from lib.api.teacher import TeacherComment, input_hash
 
 
 class FakeRuntime:

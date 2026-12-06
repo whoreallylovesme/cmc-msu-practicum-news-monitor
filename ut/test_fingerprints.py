@@ -8,7 +8,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "runtime/storage"), str(ROOT / "runtime/ml")]
 
-from runtime.common.fingerprints import comment_content_hash, label_context_fingerprint
+from lib.ml.fingerprints import comment_content_hash, label_context_fingerprint
 from demo.e2e import context_fingerprint
 from runtime.ml.dataset_labels import fingerprint as dataset_label_fingerprint
 from runtime.ml.training_data import fingerprint as training_fingerprint
@@ -50,6 +50,10 @@ class FingerprintGoldenTests(unittest.TestCase):
         for name, digest in implementations.items():
             with self.subTest(implementation=name):
                 self.assertEqual(digest, LABEL_CONTEXT_GOLDEN)
+
+    def test_label_context_fingerprint_has_one_shared_implementation(self):
+        self.assertIs(dataset_label_fingerprint, label_context_fingerprint)
+        self.assertIs(context_fingerprint, label_context_fingerprint)
 
 
 if __name__ == "__main__":

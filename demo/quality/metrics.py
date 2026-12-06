@@ -9,7 +9,7 @@ import random
 import sqlite3
 import time
 
-from lib.supervision import canonical_target_text
+from lib.ml.supervision import canonical_target_text
 
 
 LOGGER = logging.getLogger(__name__)
@@ -223,7 +223,11 @@ def summarize(rows, predictions, bootstrap_samples=1000, seed=1729):
     return report
 
 
-def save_result(path, rows, predictions, bootstrap_samples=1000):
+def save_result(path, rows, predictions, bootstrap_samples=1000, *, protocol=None, initialization_note=None):
     report = summarize(rows, predictions, bootstrap_samples)
+    if protocol is not None:
+        report["model_protocol"] = protocol
+        report["timing"]["callback_seconds_including_lazy_load"] = report["timing"].pop("warm_inference_seconds")
+        report["timing"]["note"] = initialization_note
     Path(path).write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
     return report

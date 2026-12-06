@@ -8,10 +8,10 @@ from pathlib import Path
 
 import numpy as np
 
-from runtime.common.hashing import directory_sha256, file_sha256
-from runtime.common.inference import resolve_device
-from runtime.common.prompts import load_prompt
-from lib.teacher_contracts import canonical_input
+from lib.api.teacher import canonical_input
+from lib.io.hashing import directory_sha256, file_sha256
+from lib.io.prompts import load_prompt
+from lib.ml.inference import resolve_device
 
 
 LOCK = threading.RLock()

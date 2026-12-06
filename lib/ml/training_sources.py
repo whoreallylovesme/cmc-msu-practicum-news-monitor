@@ -12,10 +12,10 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from lib.model_assets import asset_spec, ensure_asset
+from lib.ml.assets import asset_spec, ensure_asset
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 FORMAT_VERSION = "selected-human-csv-v1"
 AIRLINES = {"American": "American Airlines", "United": "United Airlines",
             "Southwest": "Southwest Airlines", "US Airways": "US Airways",

@@ -20,7 +20,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "runtime" / "ml"), str(ROOT / "ut")]
 import neural
 import student
 import test_student as fixtures
-from lib.model_assets import file_sha256
+from lib.ml.assets import file_sha256
 from registry import Registry, serialize
 
 
@@ -113,7 +113,7 @@ class EncoderFinetuningTests(unittest.TestCase):
         artifact, _ = self.fit()
         path = self.asset_path(artifact)
         neural._RUNTIME = None
-        with patch("lib.model_assets.file_sha256", wraps=file_sha256) as checksum:
+        with patch("lib.ml.assets.file_sha256", wraps=file_sha256) as checksum:
             student.predict(artifact, self.fixture.items)
             student.predict(artifact, self.fixture.items)
         self.assertEqual(sum(Path(call.args[0]).resolve() == path.resolve() for call in checksum.call_args_list), 1)

@@ -13,9 +13,10 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from lib.api.contracts import Identifier, ProviderName
+from lib.api.http import forwarded_headers
 from lib.config import load_config, load_project_config
-from lib.contracts import Identifier, ProviderName
-from lib.sentiment import SCORE_MAX, SCORE_MIN
+from lib.ml.sentiment import SCORE_MAX, SCORE_MIN
 
 
 CONFIG = load_config(Path(__file__).with_name("config.yaml"), env_var="MASTER_CONFIG")
@@ -204,9 +205,7 @@ async def service_request(service: str, path: str, request: Request, current_rol
     except httpx.RequestError as error:
         LOGGER.exception("Service request failed for %s", service)
         raise HTTPException(502, f"{service} is unavailable") from error
-    outgoing = {name: response.headers[name]
-                for name in ("content-type", "content-disposition", "www-authenticate")
-                if name in response.headers}
+    outgoing = forwarded_headers(response.headers)
     model_response = path == "models" or path.startswith(("models/", "jobs/"))
     if service == "ml" and model_response and not response.is_error:
         payload = response.json()

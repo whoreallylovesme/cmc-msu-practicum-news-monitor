@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PROJECTION_VERSION = "human-target-span-v1"
 
 
@@ -90,7 +90,7 @@ def load_auxiliary(config, mode="from_scratch", version=1, seed=42):
         return _load_news(config, mode, version, seed)
     if mode not in {"from_scratch", "incremental"}:
         raise ValueError("Auxiliary mode must be from_scratch or incremental")
-    from lib.training_sources import FORMAT_VERSION, identity, load_sources
+    from lib.ml.training_sources import FORMAT_VERSION, identity, load_sources
 
     items, targets, news = _load_news(config, "from_scratch", version, seed)
     extra_items, extra_targets, sources = load_sources(config)

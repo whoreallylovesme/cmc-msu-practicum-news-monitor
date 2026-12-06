@@ -16,8 +16,9 @@ from urllib.parse import urljoin, urlsplit
 
 import numpy as np
 
-from lib.model_assets import asset_spec, ensure_asset, file_sha256, verify_asset
-from lib.sentiment import CHOICES, OFF_TOPIC
+from lib.ml.assets import asset_spec, ensure_asset, file_sha256, verify_asset
+from lib.ml.inference import resolve_device
+from lib.ml.sentiment import CHOICES, OFF_TOPIC
 
 
 LOGGER = logging.getLogger(__name__)
@@ -99,12 +100,10 @@ def _model_directory(bundle):
 
 
 def _device(bundle, torch):
-    value = bundle["device"]
-    if value == "auto":
-        value = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
-    if value not in {"cpu", "mps", "cuda"}:
-        raise ValueError("Student device must be auto, cpu, mps or cuda")
-    return value
+    try:
+        return resolve_device(bundle, torch_module=torch, require_available=False)
+    except ValueError as error:
+        raise ValueError("Student device must be auto, cpu, mps or cuda") from error
 
 
 def _encoder_parameters(model):

@@ -10,15 +10,17 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
+from functools import partial
 from pathlib import Path
 
 import requests
 import yaml
 
-from runtime.common.prompts import load_prompt
-from lib.model_assets import asset_spec, ensure_asset, file_sha256
-from lib.sentiment import CHOICES
-from lib.teacher_contracts import INPUT_HASH_VERSION, input_hash
+from lib.api.teacher import INPUT_HASH_VERSION, input_hash
+from lib.io.paths import resolve_path
+from lib.io.prompts import load_prompt
+from lib.ml.assets import asset_spec, ensure_asset, file_sha256
+from lib.ml.sentiment import CHOICES
 
 
 LOGGER = logging.getLogger(__name__)
@@ -27,11 +29,7 @@ ROOT = BASE.parents[1]
 LABEL_GRAMMAR = 'root ::= "{label}"'
 JOINT_GRAMMAR = 'root ::= "A" | "B" | "C" | "D" | "E" | "F"'
 EVIDENCE_DELIMITER = "\nCLASS:"
-
-
-def _local_path(value):
-    path = Path(value).expanduser()
-    return path if path.is_absolute() else ROOT / path
+_local_path = partial(resolve_path, base=ROOT)
 
 
 def load_settings(path=None):

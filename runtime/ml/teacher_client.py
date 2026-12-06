@@ -1,6 +1,6 @@
 """Validated client for the independent model-labeling service."""
 
-from lib.teacher_contracts import TeacherRequest, TeacherResponse, input_hash
+from lib.api.teacher import TeacherRequest, TeacherResponse, input_hash
 
 
 class TeacherService:

@@ -2,6 +2,10 @@ import hashlib
 from pathlib import Path
 
 
+def bytes_sha256(value):
+    return hashlib.sha256(value).hexdigest()
+
+
 def directory_sha256(directory):
     digest = hashlib.sha256()
     for path in sorted(Path(directory).rglob("*")):

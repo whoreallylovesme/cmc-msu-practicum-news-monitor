@@ -15,8 +15,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from lib import training_sources
-from lib.supervision import load_auxiliary
+from lib.ml import training_sources
+from lib.ml.supervision import load_auxiliary
 
 
 TRAIN_MEMBER = "2017_English_final/GOLD/Subtasks_CE/twitter-2016train-CE.txt"

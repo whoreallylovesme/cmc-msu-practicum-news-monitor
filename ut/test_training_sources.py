@@ -14,8 +14,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.supervision import load_auxiliary
-from lib import training_sources
+from lib.ml.supervision import load_auxiliary
+from lib.ml import training_sources
 
 
 class TrainingSourceTests(unittest.TestCase):

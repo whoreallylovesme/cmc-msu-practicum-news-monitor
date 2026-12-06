@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
 from lib.config import load_config, load_project_config
-from lib.contracts import Comment, ProviderName
+from lib.api.contracts import Comment, ProviderName
 from lib.news import NewsProvider, comments_as_dto
 
 from sources import ArchiveSource, HackerNewsSource, aliases_for

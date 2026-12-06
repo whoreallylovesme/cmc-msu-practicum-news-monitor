@@ -14,9 +14,9 @@ for directory in (ROOT, BASE):
 
 from fastapi import FastAPI, HTTPException
 
-from lib.teacher_contracts import TeacherRequest, TeacherResponse
+from lib.api.teacher import TeacherRequest, TeacherResponse
 from lib.cli import configure_logging
-from model import TeacherEngine, load_settings, prepare_assets
+from model import TeacherEngine, load_settings
 
 
 configure_logging()

@@ -6,17 +6,9 @@ import math
 from collections import Counter
 from pathlib import Path
 
-from runtime.common.fingerprints import (
-    LABEL_CONTEXT_FIELDS as FINGERPRINT_FIELDS,
-    label_context_fingerprint,
-)
-from lib.sentiment import CHOICES
-from lib.teacher_contracts import input_hash
-
-
-def fingerprint(item):
-    """Hash raw label context, independently of Storage's content hash."""
-    return label_context_fingerprint(item)
+from lib.api.teacher import input_hash
+from lib.ml.fingerprints import label_context_fingerprint as fingerprint
+from lib.ml.sentiment import CHOICES
 
 
 def supervision_hash(row):

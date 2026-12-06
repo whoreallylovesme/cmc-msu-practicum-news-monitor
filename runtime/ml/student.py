@@ -9,7 +9,7 @@ from sklearn.metrics import (
 )
 
 from backends import causal_lm_ensemble
-from lib.sentiment import CHOICES, OFF_TOPIC, SCORE_LEVELS
+from lib.ml.sentiment import CHOICES, OFF_TOPIC, SCORE_LEVELS
 
 
 SCORES = np.asarray(SCORE_LEVELS)

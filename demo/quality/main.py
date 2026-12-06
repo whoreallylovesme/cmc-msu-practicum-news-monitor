@@ -1,8 +1,8 @@
 """Подготовка независимых данных и оценка учителя; все параметры в YAML."""
 
 import logging
-import json
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 import sys
 import threading
@@ -11,25 +11,22 @@ import threading
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from data import prepare
+from evaluation import evaluate_datasets
 from lib.cli import configure_logging, load_cli_config, write_json
-from data import prepare, read_split
-from metrics import label_with, save_result
+from lib.io.paths import resolve_path
 
 
 LOGGER = logging.getLogger(__name__)
 DATASETS = {"newsmtsc_rw", "newsmtsc_mt", "weather_sentiment", "airline_sentiment", "weather_adaptation"}
-
-
-def local_path(value):
-    path = Path(value).expanduser()
-    return path if path.is_absolute() else ROOT / path
+local_path = partial(resolve_path, base=ROOT)
 
 
 @contextmanager
 def teacher(config):
     sys.path.insert(0, str(ROOT / "runtime/teacher"))
     from model import TeacherRuntime, load_settings
-    from lib.teacher_contracts import TeacherComment
+    from lib.api.teacher import TeacherComment
 
     settings = load_settings(local_path(config["teacher_config"]))
     runtime = None
@@ -61,23 +58,17 @@ def evaluation_settings(config):
 
 
 def evaluate(config, directory, output):
-    selected, split, mark_target = evaluation_settings(config)
-    output.mkdir(parents=True, exist_ok=True)
-    results = []
+    evaluation_settings(config)
     with teacher(config) as (settings, predict):
-        for dataset in selected:
-            rows = read_split(directory, dataset, split)
-            predictions = label_with(predict, rows, output / "predictions.sqlite3", settings["revision"],
-                                     mark_target=mark_target, protocol=settings["protocol"])
-            path = output / f"{dataset}_{split}_{settings['revision']}_{predictions[0]['protocol_sha256'][:12]}.json"
-            report = save_result(path, rows, predictions, int(config.get("bootstrap_samples", 1000)))
-            report["model_protocol"] = settings["protocol"]
-            report["timing"]["callback_seconds_including_lazy_load"] = report["timing"].pop("warm_inference_seconds")
-            report["timing"]["note"] = "Only uncached callbacks; the first fresh callback includes lazy teacher initialization and model loading. This is not an isolated backbone benchmark."
-            path.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
-            LOGGER.info("%s/%s: polarity F1=%s; relevance F1=%s; результат %s", dataset, split,
-                        report["metrics"]["polarity_macro_f1"], report["metrics"]["relevance_positive_f1"], path)
-            results.append({"dataset": dataset, "split": split, "result": str(path), "metrics": report["metrics"]})
+        results = evaluate_datasets(
+            config, directory, output, revision=settings["revision"], protocol=settings["protocol"],
+            predict=predict,
+            initialization_note="Only uncached callbacks; the first fresh callback includes lazy teacher initialization and model loading. This is not an isolated backbone benchmark.",
+        )
+    for result in results:
+        LOGGER.info("%s/%s: polarity F1=%s; relevance F1=%s; результат %s",
+                    result["dataset"], result["split"], result["metrics"]["polarity_macro_f1"],
+                    result["metrics"]["relevance_positive_f1"], result["result"])
     return results
 
 

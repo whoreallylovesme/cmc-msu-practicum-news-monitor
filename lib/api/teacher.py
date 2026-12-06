@@ -7,7 +7,7 @@ from typing import Optional
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from lib.sentiment import CHOICES
+from lib.ml.sentiment import CHOICES
 
 
 INPUT_HASH_VERSION = "teacher-full-context-v2"
