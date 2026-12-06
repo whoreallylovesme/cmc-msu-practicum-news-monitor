@@ -50,7 +50,7 @@ def main():
         "MASTER_URL": urls["web_master"],
         "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")])),
     }
-    common.setdefault("MONITOR_DATASET_PATH", str(ROOT / "demo" / f"hn_{dataset}.json"))
+    common.setdefault("MONITOR_DATASET_PATH", str(ROOT / "demo" / "data" / f"hn_{dataset}.json"))
     common.setdefault("ML_ENCODER_CACHE_DIR", str(data_dir.resolve() / "ml" / "encoder-weights"))
     if with_teacher:
         common["TEACHER_SERVICE_URL"] = urls["teacher"]

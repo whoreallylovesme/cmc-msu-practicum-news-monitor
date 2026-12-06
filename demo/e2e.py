@@ -55,7 +55,7 @@ def validate_dataset(document, expected_items):
 
 
 def load_dataset(name):
-    path = ROOT / f"demo/hn_{name}.json"
+    path = ROOT / f"demo/data/hn_{name}.json"
     return validate_dataset(json.loads(path.read_text(encoding="utf-8")), DATASETS[name])
 
 

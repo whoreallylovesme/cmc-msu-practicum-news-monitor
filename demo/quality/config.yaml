@@ -15,7 +15,7 @@ datasets:
 split: dev
 mark_target: true
 bootstrap_samples: 1000
-snapshot_path: demo/hn_10k.json
-subset_path: demo/hn_1k.json
+snapshot_path: demo/data/hn_10k.json
+subset_path: demo/data/hn_1k.json
 entity: null
 aliases: null

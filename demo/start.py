@@ -24,7 +24,7 @@ def main():
     dataset = settings.get("dataset", "1k")
     with_teacher = settings.get("with_teacher", True)
     project = f"{PROJECT_PREFIX}-{dataset}"
-    environment = {**os.environ, "MONITOR_DATASET_PATH": f"demo/hn_{dataset}.json"}
+    environment = {**os.environ, "MONITOR_DATASET_PATH": f"demo/data/hn_{dataset}.json"}
     for name, default in (("api", 8081), ("ui", 8080), ("teacher", 8082)):
         port = int(settings.get("ports", {}).get(name, default))
         if not 1 <= port <= 65535:

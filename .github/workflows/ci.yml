@@ -24,7 +24,7 @@ jobs:
       COMPOSE_PROJECT_NAME: hn-ci-${{ matrix.dataset }}
       COMPOSE_PROFILES: training
       COMPOSE_FILE: docker-compose.yml
-      MONITOR_DATASET_PATH: demo/hn_${{ matrix.dataset }}.json
+      MONITOR_DATASET_PATH: demo/data/hn_${{ matrix.dataset }}.json
       CI_DATASET: ${{ matrix.dataset }}
     steps:
       - uses: actions/checkout@v4

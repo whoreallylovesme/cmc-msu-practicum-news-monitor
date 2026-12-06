@@ -83,11 +83,11 @@ Compose `training`. [Подробности демонстрации и E2E](dem
 
 ## Данные и модели
 
-[demo/hn_10k.json](demo/hn_10k.json) содержит 10 000 реальных комментариев HN,
-[demo/hn_1k.json](demo/hn_1k.json) — его детерминированное подмножество на 1000.
+[demo/data/hn_10k.json](demo/data/hn_10k.json) содержит 10 000 реальных комментариев HN,
+[demo/data/hn_1k.json](demo/data/hn_1k.json) — его детерминированное подмножество на 1000.
 Сохранены даты, ссылки, заголовки, родительский контекст и готовые метки.
-Происхождение и контрольные суммы: [10k](demo/hn_10k.metadata.json),
-[1k](demo/hn_1k.metadata.json). Загрузчик проверяет полный вход каждой метки,
+Происхождение и контрольные суммы: [10k](demo/data/hn_10k.metadata.json),
+[1k](demo/data/hn_1k.metadata.json). Загрузчик проверяет полный вход каждой метки,
 включая сущность, алиасы, ID и контекст.
 
 Ученик — **NLI-предобученный ModernBERT-large**: около 398 млн параметров
@@ -97,8 +97,8 @@ Compose `training`. [Подробности демонстрации и E2E](dem
 и человеческих примерах: 6322 NewsMTSC, 8192 Weather и 1024 Airline.
 Полный запуск использует 8023 обучающих комментария HN и 15 538 дополнительных
 примера; ещё 1977 HN из отдельных тредов оставлены для проверки.
-Происхождение NewsMTSC — в [метаданных](demo/newsmtsc_train.metadata.yaml),
-остальных источников — в [описании выборок](demo/training_sources.yaml).
+Происхождение NewsMTSC — в [метаданных](demo/data/newsmtsc_train.metadata.yaml),
+остальных источников — в [описании выборок](demo/data/training_sources.yaml).
 Новые CSV скачиваются с проверкой размера и SHA в локальный кэш.
 В репозитории хранятся их URL и выбранные ID/группы; исходные тексты остаются
 локально согласно указанным условиям источников.
@@ -230,7 +230,7 @@ pipeline:
   teacher: dataset
   training_limit: 10000
 offline_demo: true
-path_to_offline_demo_data: demo/hn_1k.json
+path_to_offline_demo_data: demo/data/hn_1k.json
 ```
 
 `offline_demo: true` использует готовый снимок HN, `false` — живой источник.

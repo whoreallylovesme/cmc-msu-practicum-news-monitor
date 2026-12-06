@@ -36,6 +36,20 @@ class CodeOrganizationTests(unittest.TestCase):
             with self.subTest(path=relative):
                 self.assertTrue((ROOT / relative).is_file())
 
+    def test_datasets_and_manifests_live_under_demo_data(self):
+        names = (
+            "hn_1k.json", "hn_10k.json", "hn_1k.metadata.json", "hn_10k.metadata.json",
+            "newsmtsc_train.jsonl", "newsmtsc_train.metadata.yaml",
+            "training_sources.yaml", "weather_benchmark.yaml",
+        )
+        for name in names:
+            with self.subTest(path=name):
+                self.assertTrue((ROOT / "demo/data" / name).is_file())
+        for name in names[:-1]:
+            with self.subTest(old_path=name):
+                self.assertFalse((ROOT / "demo" / name).exists())
+        self.assertFalse((ROOT / "demo/quality/weather_benchmark.yaml").exists())
+
     def test_runtime_common_is_removed_from_source_and_images(self):
         self.assertFalse((ROOT / "runtime/common").exists())
         for service in ("ml", "storage", "teacher"):

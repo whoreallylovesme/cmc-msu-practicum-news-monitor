@@ -21,9 +21,9 @@ COPY lib ./lib
 COPY config.yaml ./config.yaml
 COPY runtime/ml ./runtime/ml
 COPY runtime/prompts ./runtime/prompts
-COPY demo/hn_*.json ./demo/
-COPY demo/newsmtsc_train.jsonl ./demo/
-COPY demo/training_sources.yaml ./demo/
+COPY demo/data/hn_*.json ./demo/data/
+COPY demo/data/newsmtsc_train.jsonl ./demo/data/
+COPY demo/data/training_sources.yaml ./demo/data/
 COPY demo/support.py ./demo/support.py
 RUN install -d -o 10001 -g 10001 /data /opt/news-models
 USER 10001:10001

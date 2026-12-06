@@ -10,7 +10,7 @@ incremental_holdout_items: 200
 validation_fraction: 0.2
 score_statistic: mean
 auxiliary_supervision:
-  path: demo/newsmtsc_train.jsonl
+  path: demo/data/newsmtsc_train.jsonl
   sha256: 02f855eb74ab57c759f2f7e0dbb8e8310a1ca0a44eff4929dbb405204dc2e528
   incremental_replay_items: 256
   additional_sources:
@@ -22,7 +22,7 @@ auxiliary_supervision:
         sha256: c20520ef32c48df667e5d2473da48868c395d6fb39568682b0a8006fc3bbbb04
         size_bytes: 17997536
       selection:
-        path: demo/training_sources.yaml
+        path: demo/data/training_sources.yaml
         is_local: true
         sha256: f11b6b560ea092aa04c36120466b1f3f6147111876fd557fb9f98e39856fc17c
         size_bytes: 1164226
@@ -34,7 +34,7 @@ auxiliary_supervision:
         sha256: ea94b23f41892b290dec3330bb8cf9cb6b8bc669eaae5f3a84c40f7b0de8f15e
         size_bytes: 3421431
       selection:
-        path: demo/training_sources.yaml
+        path: demo/data/training_sources.yaml
         is_local: true
         sha256: f11b6b560ea092aa04c36120466b1f3f6147111876fd557fb9f98e39856fc17c
         size_bytes: 1164226

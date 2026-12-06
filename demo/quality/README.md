@@ -164,8 +164,8 @@ S1 или ничьей не входят в эту сбалансированн�
 из четырёх классов; случаи с максимумом S1 и ничьи оценок исключены.
 Это сбалансированная диагностика, а не естественная частота классов.
 URL, SHA и выбранные ID/группы закреплены в
-[training_sources.yaml](../training_sources.yaml) и
-[weather_benchmark.yaml](weather_benchmark.yaml). Разрешение на распространение
+[training_sources.yaml](../data/training_sources.yaml) и
+[weather_benchmark.yaml](../data/weather_benchmark.yaml). Разрешение на распространение
 исходных твитов не подтверждено: CSV, тексты и производные разметки остаются
 только в локальном кеше, вне Git.
 
@@ -184,7 +184,7 @@ URL, SHA и выбранные ID/группы закреплены в
 operation: prepare
 data_dir: .local-data/quality/benchmarks
 datasets: [weather_adaptation]
-weather_benchmark: demo/quality/weather_benchmark.yaml
+weather_benchmark: demo/data/weather_benchmark.yaml
 ```
 
 После подготовки `operation: evaluate_student`, `datasets: [weather_adaptation]`
