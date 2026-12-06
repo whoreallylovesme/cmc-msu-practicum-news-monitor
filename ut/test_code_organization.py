@@ -50,6 +50,10 @@ class CodeOrganizationTests(unittest.TestCase):
                 self.assertFalse((ROOT / "demo" / name).exists())
         self.assertFalse((ROOT / "demo/quality/weather_benchmark.yaml").exists())
 
+    def test_ml_image_contains_complete_demo_data_directory(self):
+        dockerfile = (ROOT / "runtime/ml/Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("COPY demo/data ./demo/data", dockerfile)
+
     def test_runtime_common_is_removed_from_source_and_images(self):
         self.assertFalse((ROOT / "runtime/common").exists())
         for service in ("ml", "storage", "teacher"):
