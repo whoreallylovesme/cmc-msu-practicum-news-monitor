@@ -57,11 +57,17 @@ def load_student(config):
         runtime["device"] = device
     if settings.get("cache_dir"):
         runtime["cache_dir"] = str(local_path(settings["cache_dir"]))
-    source_names = ["runtime/ml/student.py", "runtime/ml/neural.py", "lib/ml/supervision.py",
-                    "demo/quality/student_evaluation.py", "demo/quality/evaluation.py"]
+    source_names = [
+        "runtime/ml/student.py", "runtime/ml/neural.py", "lib/ml/supervision.py",
+        "lib/ml/assets.py", "lib/ml/inference.py", "lib/ml/sentiment.py",
+        "demo/quality/student_evaluation.py", "demo/quality/evaluation.py", "demo/quality/metrics.py",
+    ]
     if runtime is artifact:
-        source_names.append("runtime/ml/backends/causal_lm_ensemble.py")
-        source_names.extend(("runtime/prompts/evidence_system.txt", "runtime/prompts/label_only_system.txt"))
+        source_names.extend((
+            "runtime/ml/backends/causal_lm_ensemble.py", "lib/api/teacher.py",
+            "lib/io/hashing.py", "lib/io/prompts.py",
+            "runtime/prompts/evidence_system.txt", "runtime/prompts/label_only_system.txt",
+        ))
     protocol = {
         "kind": "trained-student", "model_id": model_id, "version": version,
         "artifact_sha256": checksum, "entity": artifact["entity"],
