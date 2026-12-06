@@ -113,6 +113,28 @@ class StudentEvaluationTests(unittest.TestCase):
         self.assertEqual((protocol["version"], protocol["device"]), (1, "auto"))
         self.assertEqual(registry.load("latest", 1)["encoder"]["device"], "cpu")
 
+    def test_provenance_covers_shared_inference_and_evaluation_dependencies(self):
+        self.registry()
+        encoder_protocol, _ = evaluation.load_student(self.config)
+        expected = {
+            "demo/quality/metrics.py",
+            "lib/ml/assets.py",
+            "lib/ml/inference.py",
+            "lib/ml/sentiment.py",
+        }
+        self.assertLessEqual(expected, set(encoder_protocol["source_sha256"]))
+
+        self.causal_registry("causal-lm-evidence-four-vote-v1")
+        causal_protocol, _ = evaluation.load_student(self.config)
+        expected |= {"lib/api/teacher.py", "lib/io/hashing.py", "lib/io/prompts.py"}
+        self.assertLessEqual(expected, set(causal_protocol["source_sha256"]))
+        for name in expected:
+            with self.subTest(path=name):
+                self.assertEqual(
+                    causal_protocol["source_sha256"][name],
+                    hashlib.sha256((ROOT / name).read_bytes()).hexdigest(),
+                )
+
     def test_corrupted_artifact_is_rejected_by_registry(self):
         self.registry()
         with sqlite3.connect(self.path) as connection:

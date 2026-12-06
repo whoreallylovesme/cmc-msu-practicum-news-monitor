@@ -15,7 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from lib.news import News, NewsComment, NewsProvider
+from lib.news.models import News, NewsComment, NewsProvider
 
 
 class TextExtractor(HTMLParser):

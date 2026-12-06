@@ -8,8 +8,9 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from main import SETTINGS, prepare_assets
-from lib.cli import configure_logging, write_json
+from main import SETTINGS
+from model import prepare_assets
+from lib.cli.helpers import configure_logging, write_json
 
 
 def main():

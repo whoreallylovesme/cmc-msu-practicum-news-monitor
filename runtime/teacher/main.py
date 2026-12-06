@@ -14,16 +14,16 @@ for directory in (ROOT, BASE):
 
 from fastapi import FastAPI, HTTPException
 
-from lib.teacher_contracts import TeacherRequest, TeacherResponse
-from lib.cli import configure_logging
-from model import TeacherEngine, load_settings, prepare_assets
+from lib.api.teacher import TeacherRequest, TeacherResponse
+from lib.cli.helpers import configure_logging
+from model import TeacherEngine, load_settings
 
 
 configure_logging()
 LOGGER = logging.getLogger(__name__)
 
 if __name__ == "__main__":
-    from lib.cli import load_cli_config
+    from lib.cli.helpers import load_cli_config
 
     config_path, _ = load_cli_config(BASE / "config.yaml")
     os.environ["TEACHER_CONFIG"] = str(config_path)

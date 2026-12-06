@@ -2,7 +2,7 @@
 
 import hashlib
 
-from runtime.common.fingerprints import comment_content_hash
+from lib.ml.fingerprints import comment_content_hash
 from student import split_threads
 
 

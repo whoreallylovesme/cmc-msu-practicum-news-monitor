@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Optional
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
-from .sentiment import CHOICES, SCORE_MAX, SCORE_MIN
+from ..ml.sentiment import CHOICES, SCORE_MAX, SCORE_MIN
 
 
 Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]

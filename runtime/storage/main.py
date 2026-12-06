@@ -14,10 +14,10 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from runtime.common.fingerprints import comment_content_hash
-from lib.config import load_config
-from lib.contracts import Comment as CommentRecord
-from lib.contracts import Identifier, Prediction, Probabilities
+from lib.api.contracts import Comment as CommentRecord
+from lib.api.contracts import Identifier, Prediction, Probabilities
+from lib.config.loader import load_config
+from lib.ml.fingerprints import comment_content_hash
 
 from database import (
     PREDICTIONS_JOIN,

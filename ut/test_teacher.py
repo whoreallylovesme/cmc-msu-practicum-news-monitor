@@ -19,19 +19,19 @@ from pydantic import ValidationError
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from lib.teacher_contracts import TeacherComment, TeacherRequest, input_hash
+from lib.api.teacher import TeacherComment, TeacherRequest, input_hash
 
 SPEC = importlib.util.spec_from_file_location("teacher_model_under_test", ROOT / "runtime/teacher/model.py")
 teacher = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(teacher)
 
 
-class RuntimeHelperTests(unittest.TestCase):
-    def test_runtime_common_modules_and_prompts_are_available(self):
+class LibraryHelperTests(unittest.TestCase):
+    def test_domain_modules_and_prompts_are_available(self):
         paths = (
-            "runtime/common/hashing.py",
-            "runtime/common/inference.py",
-            "runtime/common/prompts.py",
+            "lib/io/hashing.py",
+            "lib/ml/inference.py",
+            "lib/io/prompts.py",
             "runtime/prompts/target_sentiment_evidence.txt",
         )
         for relative in paths:
@@ -39,7 +39,7 @@ class RuntimeHelperTests(unittest.TestCase):
                 self.assertTrue((ROOT / relative).is_file())
 
     def test_file_sha256_hashes_bytes(self):
-        from runtime.common import hashing
+        from lib.io import hashing
 
         self.assertTrue(hasattr(hashing, "file_sha256"))
         with tempfile.TemporaryDirectory() as temporary:
@@ -48,7 +48,7 @@ class RuntimeHelperTests(unittest.TestCase):
             self.assertEqual(hashing.file_sha256(path), hashlib.sha256(b"model\x00bytes").hexdigest())
 
     def test_directory_sha256_preserves_relative_path_digest_semantics(self):
-        from runtime.common import hashing
+        from lib.io import hashing
 
         self.assertTrue(hasattr(hashing, "directory_sha256"))
         with tempfile.TemporaryDirectory() as temporary:
@@ -64,7 +64,7 @@ class RuntimeHelperTests(unittest.TestCase):
 
     def test_resolve_device_auto_prefers_cuda_then_mps_then_cpu(self):
         import torch
-        from runtime.common import inference
+        from lib.ml import inference
 
         self.assertTrue(hasattr(inference, "resolve_device"))
         for cuda, mps, expected in ((True, True, "cuda"), (False, True, "mps"), (False, False, "cpu")):
@@ -73,8 +73,21 @@ class RuntimeHelperTests(unittest.TestCase):
             ), patch.object(torch.backends.mps, "is_available", return_value=mps):
                 self.assertEqual(inference.resolve_device({}), expected)
 
+    def test_resolve_device_can_preserve_explicit_backend_choice(self):
+        import torch
+        from lib.ml import inference
+
+        with patch.object(torch.cuda, "is_available", return_value=False):
+            try:
+                selected = inference.resolve_device(
+                    {"device": "cuda"}, torch_module=torch, require_available=False,
+                )
+            except TypeError as error:
+                self.fail(f"resolve_device does not support shared backend selection: {error}")
+        self.assertEqual(selected, "cuda")
+
     def test_load_prompt_strips_file_and_substitutes_only_requested_values(self):
-        from runtime.common import prompts
+        from lib.io import prompts
 
         self.assertTrue(hasattr(prompts, "load_prompt"))
         with tempfile.TemporaryDirectory() as temporary:
@@ -204,15 +217,15 @@ class TeacherTests(unittest.TestCase):
         runtime.close()
         self.assertTrue(all(client.closed for client in clients))
 
-    def test_teacher_image_includes_runtime_helpers_and_shared_prompts(self):
+    def test_teacher_image_includes_lib_and_shared_prompts(self):
         dockerfile = (ROOT / "runtime/teacher/Dockerfile").read_text(encoding="utf-8")
         self.assertIn("COPY lib ./lib", dockerfile)
-        self.assertIn("COPY runtime/common ./runtime/common", dockerfile)
+        self.assertNotIn("COPY runtime/common ./runtime/common", dockerfile)
         self.assertIn("COPY runtime/prompts ./runtime/prompts", dockerfile)
         self.assertNotIn("COPY common ./common", dockerfile)
 
     def test_supplied_prompt_and_revision_are_preserved(self):
-        from runtime.common import prompts
+        from lib.io import prompts
 
         self.assertTrue(hasattr(prompts, "load_prompt"))
         settings = teacher.load_settings(ROOT / "runtime/teacher/config.yaml")

@@ -8,4 +8,4 @@ pipeline:
   teacher: dataset
   training_limit: 10000
 offline_demo: true
-path_to_offline_demo_data: demo/hn_1k.json
+path_to_offline_demo_data: demo/data/hn_1k.json

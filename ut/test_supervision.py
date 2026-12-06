@@ -12,7 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from lib.supervision import canonical_target_text, load_auxiliary
+from lib.ml.supervision import canonical_target_text, load_auxiliary
 
 
 class SupervisionTests(unittest.TestCase):

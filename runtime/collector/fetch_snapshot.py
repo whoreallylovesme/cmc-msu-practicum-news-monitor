@@ -13,9 +13,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from lib.config import load_config, load_monitoring
-from lib.cli import configure_logging
-from lib.news import comments_as_dto
+from lib.config.loader import load_config, load_monitoring
+from lib.cli.helpers import configure_logging
+from lib.news.models import comments_as_dto
 
 from sources import HackerNewsSource, aliases_for, clean_text, hacker_news_story, topic_patterns
 

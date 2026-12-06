@@ -17,8 +17,8 @@ from pydantic import ValidationError
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from lib.contracts import Prediction
-from lib.sentiment import SCORE_LEVELS, SCORE_MAX, SCORE_MIN
+from lib.api.contracts import Prediction
+from lib.ml.sentiment import SCORE_LEVELS, SCORE_MAX, SCORE_MIN
 from runtime.storage.database import Database, SCHEMA, UPSERT_COMMENT, UPSERT_LABEL, UPSERT_PREDICTION
 from runtime.web_master import main as master
 from runtime.visualization.dashboard import timeline_figure

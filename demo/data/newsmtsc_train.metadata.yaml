@@ -35,7 +35,7 @@ supervision:
     positive: 1698
   loss: 'Частичная тональность: отрицательные A+B, нейтральные C, положительные D+E. Разметка не задаёт интенсивность
     и не содержит класс F.'
-  target: Границы упоминания заданы аннотаторами; маркеры [TARGET] добавляются общим lib/supervision.py.
+  target: Границы упоминания заданы аннотаторами; маркеры [TARGET] добавляются общим lib/ml/supervision.py.
   scope: Только train. Эти примеры не добавляются в выгрузку HN, Storage, историю HN или запросы к учителю.
 license_text: |
   This project uses code from various projects, who may have their own license or copyright.

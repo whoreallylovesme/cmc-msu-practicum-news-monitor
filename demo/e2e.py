@@ -13,21 +13,15 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from runtime.common.fingerprints import (
-    LABEL_CONTEXT_FIELDS as FINGERPRINT_FIELDS,
-    label_context_fingerprint,
-)
-from lib.client import all_items, assert_status, call, monitoring_options, train_model, wait_job, wait_ready
-from lib.cli import configure_logging, load_cli_config, write_json
-from lib.sentiment import SCORE_MAX, SCORE_MIN
+from lib.api.client import all_items, assert_status, call, monitoring_options, train_model, wait_job, wait_ready
+from demo.support import load_demo_config
+from lib.cli.helpers import configure_logging, write_json
+from lib.ml.fingerprints import label_context_fingerprint as context_fingerprint
+from lib.ml.sentiment import SCORE_MAX, SCORE_MIN
 
 
 DATASETS = {"1k": 1000, "10k": 10000}
 LOGGER = logging.getLogger(__name__)
-
-
-def context_fingerprint(item):
-    return label_context_fingerprint(item)
 
 
 def validate_dataset(document, expected_items):
@@ -61,7 +55,7 @@ def validate_dataset(document, expected_items):
 
 
 def load_dataset(name):
-    path = ROOT / f"demo/hn_{name}.json"
+    path = ROOT / f"demo/data/hn_{name}.json"
     return validate_dataset(json.loads(path.read_text(encoding="utf-8")), DATASETS[name])
 
 
@@ -86,7 +80,7 @@ def validate_prediction(prediction, comment_id, scale):
 
 
 def main(argv=None):
-    _, config = load_cli_config(ROOT / "demo/1k.yaml", argv)
+    _, config = load_demo_config(ROOT / "demo/1k.yaml", argv)
     args = SimpleNamespace(**config["check"], dataset=config["dataset"])
     args.url = os.environ.get("MONITOR_E2E_URL", args.url)
     os.environ.setdefault("MONITOR_HTTP_TIMEOUT", str(args.timeout))

@@ -9,7 +9,8 @@ from fastapi.responses import JSONResponse, Response
 from starlette.middleware.wsgi import WSGIMiddleware
 from starlette.concurrency import run_in_threadpool
 
-from lib.config import load_config
+from lib.api.http import forwarded_headers
+from lib.config.loader import load_config
 from dashboard import create_dashboard
 from runtime.visualization.openapi import SERVICES, merge_schemas
 
@@ -45,11 +46,7 @@ def gateway(request: Request, path: str, body=None):
 
 
 def forward(result):
-    headers = {
-        name: result.headers[name]
-        for name in ("content-type", "content-disposition", "www-authenticate")
-        if name in result.headers
-    }
+    headers = forwarded_headers(result.headers)
     headers["cache-control"] = "no-store"
     return Response(content=result.content, status_code=result.status_code, headers=headers)
 

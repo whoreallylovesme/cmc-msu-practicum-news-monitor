@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "runtime/ml")]
 
 from dataset_labels import fingerprint, load_dataset_snapshot, supervision_hash
-from lib.teacher_contracts import input_hash
+from lib.api.teacher import input_hash
 
 
 class PreparedLabelsTests(unittest.TestCase):

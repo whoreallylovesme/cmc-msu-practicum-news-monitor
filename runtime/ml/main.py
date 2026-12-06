@@ -17,10 +17,10 @@ import requests
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from lib.config import load_config, load_monitoring, load_project_config
-from lib.cli import configure_logging
-from lib.teacher_contracts import input_hash as service_input_hash
-from lib.supervision import load_auxiliary
+from lib.api.teacher import input_hash as service_input_hash
+from lib.config.loader import load_config, load_monitoring, load_project_config
+from lib.cli.helpers import configure_logging
+from lib.ml.supervision import load_auxiliary
 
 import student
 import training_data as selection

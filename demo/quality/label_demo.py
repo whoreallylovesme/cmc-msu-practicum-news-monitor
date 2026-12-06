@@ -4,7 +4,6 @@ from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import copy
 from datetime import datetime, timezone
-import hashlib
 import json
 import logging
 import math
@@ -15,13 +14,15 @@ import sys
 import tempfile
 import time
 
-from lib.sentiment import CHOICES, SCORE_LEVELS
-from lib.teacher_contracts import INPUT_HASH_VERSION, input_hash
+from lib.api.teacher import INPUT_HASH_VERSION, input_hash
+from lib.io.hashing import bytes_sha256
+from lib.ml.fingerprints import LABEL_CONTEXT_FIELDS as FINGERPRINT_FIELDS
+from lib.ml.sentiment import CHOICES, SCORE_LEVELS
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "runtime/ml"))
-from dataset_labels import FINGERPRINT_FIELDS, fingerprint
+from dataset_labels import fingerprint
 
 
 LOGGER = logging.getLogger(__name__)
@@ -33,8 +34,7 @@ def json_bytes(value):
     return (json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
 
 
-def sha256(value):
-    return hashlib.sha256(value).hexdigest()
+sha256 = bytes_sha256
 
 
 def source_context(stories):
@@ -186,7 +186,7 @@ def label_snapshot(config, settings, predict, output_dir):
                source_context([{"comments": [full_rows[row["id"]]]}]) for row in subset_rows)
     monitoring = {}
     if config.get("entity") is None or config.get("aliases") is None:
-        from lib.config import load_project_config
+        from lib.config.loader import load_project_config
         monitoring = load_project_config()["monitoring"]
     entity = str(config.get("entity") or monitoring["query"]).strip()
     aliases = config.get("aliases")

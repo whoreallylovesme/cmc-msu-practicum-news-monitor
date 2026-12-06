@@ -11,7 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from lib.cli import configure_logging, load_cli_config
+from demo.support import load_demo_config
+from lib.cli.helpers import configure_logging
 
 
 LOGGER = logging.getLogger(__name__)
@@ -23,10 +24,8 @@ def stop_on_term(_number, _frame):
 
 
 def main():
-    _config_path, settings = load_cli_config(ROOT / "demo/1k.yaml")
+    _config_path, settings = load_demo_config(ROOT / "demo/1k.yaml")
     dataset = settings.get("dataset", "1k")
-    if dataset not in {"1k", "10k"}:
-        raise ValueError("dataset must be 1k or 10k")
     with_teacher = settings.get("with_teacher", True)
     native = settings.get("native", {})
     base_port = int(native.get("base_port", 8100))
@@ -51,7 +50,7 @@ def main():
         "MASTER_URL": urls["web_master"],
         "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")])),
     }
-    common.setdefault("MONITOR_DATASET_PATH", str(ROOT / "demo" / f"hn_{dataset}.json"))
+    common.setdefault("MONITOR_DATASET_PATH", str(ROOT / "demo" / "data" / f"hn_{dataset}.json"))
     common.setdefault("ML_ENCODER_CACHE_DIR", str(data_dir.resolve() / "ml" / "encoder-weights"))
     if with_teacher:
         common["TEACHER_SERVICE_URL"] = urls["teacher"]

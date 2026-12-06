@@ -1,7 +1,6 @@
 """Скачать закрепленные человеческие benchmarks в локальный кеш."""
 
 import csv
-import hashlib
 import io
 import json
 import logging
@@ -10,6 +9,8 @@ from pathlib import Path
 import re
 import statistics
 import urllib.request
+
+from lib.io.hashing import bytes_sha256
 
 
 LOGGER = logging.getLogger(__name__)
@@ -37,8 +38,7 @@ AIRLINES = {"American": "American Airlines", "United": "United Airlines", "South
             "US Airways": "US Airways", "Virgin America": "Virgin America"}
 
 
-def digest(raw):
-    return hashlib.sha256(raw).hexdigest()
+digest = bytes_sha256
 
 
 def fetch(directory, url, filename, expected, maximum_bytes=10_000_000):
@@ -303,7 +303,7 @@ def prepare_airline(directory):
 
 def canonical_adaptation(row, selected, split, entity):
     """Воспроизвести человеческую разметку; unknown не превращается в C/F."""
-    from lib.training_sources import _weather
+    from lib.ml.training_sources import _weather
 
     result = _weather(row, {"entity": entity})
     votes = [float(row[f"s{i}"]) for i in range(1, 6)]
