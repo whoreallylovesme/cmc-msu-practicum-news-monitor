@@ -11,11 +11,11 @@ from threading import Lock
 from typing import List, Optional
 
 from fastapi import FastAPI, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from lib.config.loader import load_config, load_project_config
-from lib.api.contracts import Comment, ProviderName
-from lib.news.models import NewsProvider, comments_as_dto
+from lib.api.contracts import Comment, Identifier, ProviderName, Story
+from lib.news.models import NewsProvider, comments_as_dto, stories_as_dto
 
 from sources import ArchiveSource, HackerNewsSource, aliases_for
 
@@ -55,6 +55,30 @@ class BatchRequest(BaseModel):
 class BatchResponse(BaseModel):
     items: List[Comment]
     next_cursor: Optional[str]
+    source: str
+
+
+class StoryBatchResponse(BaseModel):
+    items: List[Story]
+    next_cursor: Optional[str]
+    source: str
+
+
+class ThreadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    story_ids: List[Identifier] = Field(min_length=1, max_length=100)
+    source: ProviderName = "hacker_news"
+
+    @field_validator("story_ids")
+    @classmethod
+    def unique_story_ids(cls, values):
+        if len(set(values)) != len(values):
+            raise ValueError("story_ids must be unique")
+        return values
+
+
+class ThreadResponse(BaseModel):
+    items: List[Comment]
     source: str
 
 
@@ -113,8 +137,8 @@ def health():
 @app.get("/sources")
 def list_sources():
     return {"items": [
-        {"id": provider.name, "description": provider.description} for provider in SOURCES.values()
-        if PROJECT["monitoring"]["source"] != "hn_snapshot" or not provider.requires_network
+        {"id": provider.name, "description": provider.description}
+        for provider in SOURCES.values()
     ]}
 
 
@@ -126,25 +150,25 @@ def recent_loads(limit: int = Query(default=20, ge=1, le=200)):
         raise HTTPException(503, "Collector journal is temporarily unavailable") from exc
 
 
+def provider_for(source):
+    provider = SOURCES.get(source)
+    if provider is None:
+        raise HTTPException(422, "Unknown provider. See GET /sources.")
+    return provider
+
+
 @app.post("/batches", response_model=BatchResponse)
 def get_batch(request: BatchRequest):
     start = time.monotonic()
     source = request.source or PROJECT["monitoring"]["source"]
     entry = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "source": source,
-        "entity": request.entity,
-        "limit": request.limit,
-        "continued": request.cursor is not None,
+        "timestamp": datetime.now(timezone.utc).isoformat(), "source": source,
+        "entity": request.entity, "limit": request.limit, "continued": request.cursor is not None,
     }
     try:
-        provider = SOURCES.get(source)
-        if provider is None:
-            entry.update(status="error", error="Unknown provider")
-            raise HTTPException(422, "Unknown provider. See GET /sources.")
-        if PROJECT["monitoring"]["source"] == "hn_snapshot" and provider.requires_network:
-            entry.update(status="error", error="Network source is disabled for hn_snapshot")
-            raise HTTPException(409, "Select hacker_news to enable network collection")
+        provider = provider_for(source)
+        if provider.requires_network:
+            raise HTTPException(409, "Live collection requires ML story selection; use /stories")
         news, next_cursor = provider.batch(
             aliases_for(request.entity, request.aliases), request.cursor, request.limit,
         )
@@ -152,11 +176,63 @@ def get_batch(request: BatchRequest):
         entry.update(status="ok", returned=len(items), has_more=next_cursor is not None)
         return {"items": items, "next_cursor": next_cursor, "source": source}
     except ValueError as exc:
-        LOGGER.warning("Invalid Collector request: %s", exc)
         entry.update(status="error", error=str(exc))
         raise HTTPException(400, str(exc)) from exc
     except RuntimeError as exc:
         LOGGER.exception("Collector source failed")
+        entry.update(status="error", error=str(exc))
+        raise HTTPException(502, str(exc)) from exc
+    finally:
+        entry["duration_ms"] = round((time.monotonic() - start) * 1000, 1)
+        JOURNAL.record(entry)
+
+
+@app.post("/stories", response_model=StoryBatchResponse)
+def get_stories(request: BatchRequest):
+    start = time.monotonic()
+    source = request.source or PROJECT["monitoring"]["source"]
+    entry = {"timestamp": datetime.now(timezone.utc).isoformat(), "source": source,
+             "entity": request.entity, "limit": request.limit, "operation": "story_candidates"}
+    try:
+        provider = provider_for(source)
+        news, next_cursor = provider.stories(
+            aliases_for(request.entity, request.aliases), request.cursor, request.limit,
+        )
+        items = stories_as_dto(news)
+        entry.update(status="ok", returned=len(items), has_more=next_cursor is not None)
+        return {"items": items, "next_cursor": next_cursor, "source": source}
+    except ValueError as exc:
+        entry.update(status="error", error=str(exc))
+        raise HTTPException(400, str(exc)) from exc
+    except RuntimeError as exc:
+        LOGGER.exception("Story collection failed")
+        entry.update(status="error", error=str(exc))
+        raise HTTPException(502, str(exc)) from exc
+    finally:
+        entry["duration_ms"] = round((time.monotonic() - start) * 1000, 1)
+        JOURNAL.record(entry)
+
+
+@app.post("/threads", response_model=ThreadResponse)
+def get_threads(request: ThreadRequest):
+    provider = provider_for(request.source)
+    if not hasattr(provider, "thread"):
+        raise HTTPException(422, "This provider does not support on-demand threads")
+    start = time.monotonic()
+    entry = {"timestamp": datetime.now(timezone.utc).isoformat(), "source": request.source,
+             "operation": "selected_threads", "requested_stories": len(request.story_ids)}
+    try:
+        if isinstance(provider, HackerNewsSource) and len(request.story_ids) > provider.request_budget - 1:
+            raise ValueError("story_ids exceed the live request budget")
+        news = [provider.thread(story_id) for story_id in request.story_ids]
+        items = comments_as_dto(story for story in news if story is not None)
+        entry.update(status="ok", returned=len(items))
+        return {"items": items, "source": request.source}
+    except ValueError as exc:
+        entry.update(status="error", error=str(exc))
+        raise HTTPException(400, str(exc)) from exc
+    except RuntimeError as exc:
+        LOGGER.exception("Thread collection failed")
         entry.update(status="error", error=str(exc))
         raise HTTPException(502, str(exc)) from exc
     finally:

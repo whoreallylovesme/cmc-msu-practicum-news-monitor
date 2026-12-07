@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from lib.api.contracts import Identifier, ProviderName
@@ -116,8 +116,10 @@ def prediction_key(model: dict) -> str:
 
 
 class ImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     entity: Identifier
     source: Optional[ProviderName] = None
+    model_id: Optional[Identifier] = None
     cursor: Optional[str] = None
     limit: int = Field(default=100, ge=1, le=100)
 
@@ -133,6 +135,10 @@ class ImportResult(BaseModel):
     received: int
     stored: int
     next_cursor: Optional[str]
+    candidate_stories: Optional[int] = None
+    relevant_stories: Optional[int] = None
+    model_id: Optional[str] = None
+    version: Optional[int] = None
 
 
 class ScoreResult(BaseModel):
@@ -233,27 +239,64 @@ def status():
     return {"services": {"web_master": health(), **results}, "loads": loads}
 
 
+def save_comments(entity, items):
+    stored = 0
+    for start in range(0, len(items), 5000):
+        result = upstream("storage", "POST", "/comments/batch",
+                          data={"entity": entity, "items": items[start:start + 5000]})
+        stored += result["stored"]
+    return {"stored": stored}
+
+
+def import_live(request, source):
+    model_id = request.model_id or PROJECT["pipeline"].get("model_id")
+    if not model_id:
+        raise HTTPException(409, "model_id is required for live story classification")
+    model = versioned_model(model_id, request.entity)
+    settings = entity_settings(request.entity)
+    batch = upstream("collector", "POST", "/stories", data={
+        "entity": request.entity, "source": source, "aliases": settings["aliases"],
+        "cursor": request.cursor, "limit": request.limit,
+    })
+    candidates = batch["items"]
+    selected = []
+    if candidates:
+        inputs = [{
+            **item, "story_id": item["id"], "story_title": item["title"], "description": item["text"],
+        } for item in candidates]
+        result = upstream("ml", "POST", f"/models/{model_id}/predict/stories",
+                          data={"items": inputs, "version": model["version"]})
+        expected_ids = {item["id"] for item in candidates}
+        predicted_ids = [row["story_id"] for row in result["items"]]
+        if len(predicted_ids) != len(candidates) or set(predicted_ids) != expected_ids:
+            raise HTTPException(502, "ML story predictions do not match the candidates")
+        selected = [row["story_id"] for row in result["items"] if row["relevant"]]
+    comments = []
+    if selected:
+        comments = upstream("collector", "POST", "/threads",
+                            data={"story_ids": selected, "source": source})["items"]
+    stored = save_comments(request.entity, comments)
+    return {
+        "source": batch["source"], "received": len(comments), "stored": stored["stored"],
+        "next_cursor": batch.get("next_cursor"), "candidate_stories": len(candidates),
+        "relevant_stories": len(selected), "model_id": model_id, "version": model["version"],
+    }
+
+
 @app.post("/api/import", dependencies=[Depends(admin)], response_model=ImportResult, tags=["Collection"])
 def import_batch(request: ImportRequest):
-    """Import one batch. Pass next_cursor back as cursor to continue the same collection."""
-    settings = entity_settings(request.entity)
+    """Replay the snapshot or classify live stories before downloading their comments."""
     source = request.source or MONITORING["source"]
-    batch = upstream(
-        "collector",
-        "POST",
-        "/batches",
-        data={**request.model_dump(), "source": source, "aliases": settings.get("aliases", [])},
-    )
+    if source == "hacker_news":
+        return import_live(request, source)
+    settings = entity_settings(request.entity)
+    batch = upstream("collector", "POST", "/batches", data={
+        **request.model_dump(exclude={"model_id"}), "source": source, "aliases": settings["aliases"],
+    })
     items = batch["items"]
-    stored = {"stored": 0}
-    if items:
-        stored = upstream(
-            "storage", "POST", "/comments/batch", data={"entity": request.entity, "items": items}
-        )
+    stored = save_comments(request.entity, items)
     return {
-        "source": batch["source"],
-        "received": len(items),
-        "stored": stored["stored"],
+        "source": batch["source"], "received": len(items), "stored": stored["stored"],
         "next_cursor": batch.get("next_cursor"),
     }
 

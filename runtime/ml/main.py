@@ -17,6 +17,7 @@ import requests
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from lib.api.contracts import Story
 from lib.api.teacher import input_hash as service_input_hash
 from lib.config.loader import load_config, load_monitoring, load_project_config
 from lib.cli.helpers import configure_logging
@@ -25,6 +26,7 @@ import student
 import training_data as selection
 from dataset_labels import fingerprint, load_dataset_snapshot, supervision_hash
 from registry import Registry, serialize
+from story_data import load_story_snapshot, story_roles, story_targets
 from teacher_client import TeacherService
 
 
@@ -40,7 +42,8 @@ CONFIG = load_config(
     },
 )
 CONFIG["monitoring"] = load_monitoring()
-PIPELINE = load_project_config()["pipeline"]
+PROJECT = load_project_config()
+PIPELINE = PROJECT["pipeline"]
 
 DATA = Path(os.environ.get("MONITOR_DATA_DIR", CONFIG["data_dir"]))
 DATA.mkdir(parents=True, exist_ok=True)
@@ -93,6 +96,12 @@ class TrainModel(BaseModel):
 class Inference(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: List[Comment] = Field(min_length=1, max_length=5000)
+    version: Optional[int] = Field(default=None, ge=1)
+
+
+class StoryInference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: List[Story] = Field(min_length=1, max_length=100)
     version: Optional[int] = Field(default=None, ge=1)
 
 
@@ -235,6 +244,34 @@ def teacher_snapshot(teacher, entity):
     return None
 
 
+def story_snapshot(teacher, entity):
+    path = load_project_config().get("story_snapshot_path")
+    if not path:
+        raise ValueError("Configure story_snapshot_path before training the two-level student")
+    return load_story_snapshot(path, entity, aliases=entity_aliases(entity), labeled=teacher == "dataset")
+
+
+def labels_for_stories(job_id, teacher, entity, items, snapshot, service=None):
+    if teacher == "dataset":
+        return story_targets(items), snapshot["namespace"], {
+            "story_labels_from_dataset": len(items), "story_teacher_inference_items": 0,
+            "story_teacher_ms_per_item": None,
+        }
+    labels = {}
+    size = int(CONFIG.get("teacher_service_batch_size", 16))
+    started = time.perf_counter()
+    for offset in range(0, len(items), size):
+        batch = items[offset:offset + size]
+        response = service.label_stories(entity, batch, entity_aliases(entity))
+        for item in response:
+            labels[item.story_id] = item.probabilities
+        job_progress(job_id, stage="labeling_stories", story_labeled=len(labels), story_total=len(items))
+    return [labels[item["id"]] for item in items], service.namespace, {
+        "story_labels_from_dataset": 0, "story_teacher_inference_items": len(items),
+        "story_teacher_ms_per_item": (time.perf_counter() - started) * 1000 / len(items) if items else None,
+    }
+
+
 def eligible_comments(session, teacher, entity, snapshot, service=None):
     aliases = entity_aliases(entity)
     for item in pages(session, "/comments", {"entity": entity}):
@@ -266,11 +303,14 @@ def train_job(job_id):
     try:
         job_progress(job_id, status="running", stage="fetching", started_at=timestamp())
         prior = REGISTRY.load(model_id, base_version) if mode == "incremental" else None
-        if prior is not None and "training_history" not in prior:
-            raise ValueError("This revision predates incremental history. Train once in from_scratch mode.")
+        if prior is not None and ("training_history" not in prior or "story_training" not in prior):
+            raise ValueError("This revision predates two-level training history. Train once in from_scratch mode.")
         with requests.Session() as session:
             service = TeacherService(CONFIG, session) if teacher == "service" else None
             snapshot = teacher_snapshot(teacher, entity)
+            stories = story_snapshot(teacher, entity)
+            if prior is not None and stories["sha256"] != prior["story_training"]["source_sha256"]:
+                raise ValueError("Story dataset changed; train a new model from scratch")
             items = eligible_comments(session, teacher, entity, snapshot, service)
             if prior is not None:
                 plan = selection.incremental(items, prior["training_history"], limit, CONFIG)
@@ -296,29 +336,49 @@ def train_job(job_id):
             targets, teacher_revision, timing = labels_for(
                 session, job_id, teacher, entity, train + holdout, snapshot, service,
             )
+            comment_roles = plan["history"]["roles"]
+            comment_holdout = {story for story, role in comment_roles.items() if role == "holdout"}
+            comment_train = {story for story, role in comment_roles.items() if role == "train"}
+            story_train, story_holdout, story_history = story_roles(
+                stories, comment_holdout_ids=comment_holdout, comment_train_ids=comment_train,
+                previous=prior["story_training"] if prior is not None else None,
+            )
+            story_values, story_revision, story_timing = labels_for_stories(
+                job_id, teacher, entity, story_train + story_holdout, stories, service,
+            )
 
-        job_progress(job_id, stage="fitting", **plan["counts"])
+        job_progress(job_id, stage="fitting", story_training_items=len(story_train),
+                     story_holdout_items=len(story_holdout), **plan["counts"])
         artifact, optimization = student.fit(
             train, targets[:len(train)], kind, {
                 **CONFIG, "entity": entity,
                 "aliases": entity_aliases(entity),
-            }, prior=prior,
+            }, prior=prior, stories=story_train, story_targets=story_values[:len(story_train)],
         )
         artifact["training_history"] = plan["history"]
+        artifact["story_training"] = story_history
+        artifact["teacher_revisions"] = {"comments": teacher_revision, "stories": story_revision}
         report = student.evaluate(
             artifact, holdout, targets[len(train):],
         )
         report["labelled_items"] = len(holdout)
+        story_report = student.evaluate_stories(
+            artifact, story_holdout, story_values[len(story_train):],
+        )
         metrics = {
             "mode": mode,
             "base_version": base_version if prior is not None else None,
             "training_items": len(train),
-            "total_training_examples": len(train),
+            "story_training_items": len(story_train),
+            "story_excluded_items": len(story_history["excluded"]),
+            "total_training_examples": len(train) + len(story_train),
             "training_threads": len({item["story_id"] for item in train}),
             "holdout": report,
+            "story_holdout": story_report,
             "optimization": optimization,
             **plan["counts"],
             **timing,
+            **story_timing,
         }
 
         payload, checksum = serialize(artifact)
@@ -326,12 +386,16 @@ def train_job(job_id):
             "version": version,
             "teacher": teacher,
             "teacher_revision": teacher_revision,
+            "story_teacher_revision": story_revision,
             "mode": mode,
             "base_version": base_version if prior is not None else None,
             "trained_at": timestamp(),
             "metrics": metrics,
             "training_story_ids": sorted(story for story, role in plan["history"]["roles"].items() if role == "train"),
             "holdout_story_ids": sorted(story for story, role in plan["history"]["roles"].items() if role == "holdout"),
+            "story_level_training_ids": sorted(story for story, role in story_history["roles"].items() if role == "train"),
+            "story_level_holdout_ids": sorted(story for story, role in story_history["roles"].items() if role == "holdout"),
+            "story_level_excluded_ids": sorted(story_history["excluded"]),
             "artifact_bytes": len(payload),
             "artifact_sha256": checksum,
             "score_statistic": artifact.get("score_statistic", "mean"),
@@ -465,6 +529,20 @@ def predict(model_id: str, payload: Inference):
         "model_id": model_id,
         "version": version,
         "items": student.predictions(artifact, [item.model_dump() for item in payload.items]),
+    }
+
+
+@app.post("/models/{model_id}/predict/stories")
+def predict_stories(model_id: str, payload: StoryInference):
+    artifact, version = load_artifact(model_id, payload.version)
+    items = [{
+        "story_id": item.id, **item.model_dump(),
+        "story_title": item.title, "description": item.text,
+    } for item in payload.items]
+    return {
+        "model_id": model_id,
+        "version": version,
+        "items": student.predict_stories(artifact, items),
     }
 
 

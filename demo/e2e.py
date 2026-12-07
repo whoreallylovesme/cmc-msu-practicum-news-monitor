@@ -18,6 +18,7 @@ from lib.cli.helpers import configure_logging, load_cli_config, write_json
 from lib.config.loader import load_project_config
 from lib.ml.fingerprints import label_context_fingerprint as context_fingerprint
 from lib.ml.sentiment import SCORE_MAX, SCORE_MIN
+from runtime.ml.story_data import load_story_snapshot
 
 
 LOGGER = logging.getLogger(__name__)
@@ -80,6 +81,19 @@ def validate_prediction(prediction, comment_id, scale):
     ), "A relevant prediction requires a finite public-scale score"
 
 
+def validate_story_prediction(prediction, story_id):
+    assert prediction.get("story_id") == story_id, "Story prediction returned an unexpected ID"
+    assert "score" not in prediction, "Story relevance must not produce a sentiment score"
+    values = prediction.get("probabilities")
+    assert (
+        isinstance(values, list) and len(values) == 2
+        and all(isinstance(value, (int, float)) and math.isfinite(value) and 0 <= value <= 1 for value in values)
+        and math.isclose(sum(values), 1, abs_tol=1e-5)
+    ), "Story prediction needs normalized relevance/off-topic probabilities"
+    assert prediction.get("relevant") == (values[0] > 0.5), "Story relevance decision is inconsistent"
+    assert prediction.get("relevance") == values[0], "Story relevance probability is inconsistent"
+
+
 def main(argv=None):
     _, config = load_cli_config(ROOT / "demo/kubernetes.yaml", argv)
     args = SimpleNamespace(**config["check"])
@@ -90,6 +104,11 @@ def main(argv=None):
         raise ValueError("Use at least one page and a batch size between 1 and 100")
     dataset = load_dataset()
     expected_items = len(dataset["items"])
+    project = load_project_config()
+    story_path = project.get("story_snapshot_path")
+    assert story_path, "The two-level demo needs story_snapshot_path"
+    stories = load_story_snapshot(story_path, dataset["entity"], project["monitoring"]["aliases"])
+    expected_story_items = len(stories["items"])
     wait_ready(args.url, args.timeout)
     entity, source, teacher = monitoring_options(
         args.url, entity=args.entity, source="hn_snapshot", teacher="dataset",
@@ -141,14 +160,23 @@ def main(argv=None):
     assert (
         model.get("kind") == "encoder" and model.get("teacher") == "dataset"
     ), "Model did not use the selected small dataset classifier"
+    story_holdout = metrics.get("story_holdout") or {}
+    evaluated_stories = metrics.get("story_training_items", 0) + story_holdout.get("items", 0)
+    assert (
+        evaluated_stories + metrics.get("story_excluded_items", 0) == expected_story_items
+        and metrics.get("story_labels_from_dataset") == evaluated_stories
+    ), "Story train, holdout and explicit exclusions do not cover the dataset"
+    for name, quality in (("comment", holdout), ("story", story_holdout)):
+        silver = quality.get("teacher_silver") or {}
+        assert quality.get("items", 0) > 0 and silver.get("items") == quality["items"], f"Missing {name} silver holdout"
+        for metric in ("relevance_accuracy", "relevance_precision", "relevance_recall", "relevance_f1"):
+            assert isinstance(silver.get(metric), (int, float)) and math.isfinite(silver[metric]), f"Missing {name} {metric}"
     if registered_model_id:
         assert model.get("status") == "ready" and model.get("version") is not None, "Registered model is not ready"
-        labelled = expected_items
-    else:
-        assert (
-            labelled == expected_items and metrics.get("labels_from_dataset") == labelled
-        ), "Dataset labels must cover every training and held-out row"
-        assert metrics.get("teacher_inference_items") == 0, "Dataset demo unexpectedly invoked a teacher model"
+    assert (
+        labelled == expected_items and metrics.get("labels_from_dataset") == labelled
+    ), "Dataset labels must cover every training and held-out row"
+    assert metrics.get("teacher_inference_items") == 0, "Dataset demo unexpectedly invoked a teacher model"
     scored = call(args.url, "/api/score", body={"model_id": model_id, "entity": entity, "limit": expected_items})
     assert (
         scored["processed"] == scored["stored"] == expected_items
@@ -187,6 +215,15 @@ def main(argv=None):
     })
     assert len(prediction["items"]) == 1, "New-text prediction returned an incorrect number of rows"
     validate_prediction(prediction["items"][0], novel["id"], scale)
+    story_inputs = [{key: item[key] for key in ("id", "title", "text", "published_at", "url", "source")}
+                    for item in stories["items"] if item["split"] == "holdout"][:2]
+    story_prediction = call(args.url, f"/services/ml/models/{model_id}/predict/stories", body={
+        "version": model["version"], "items": story_inputs,
+    })
+    assert story_prediction["version"] == model["version"] and len(story_prediction["items"]) == len(story_inputs), \
+        "Story inference did not use the same pinned model version"
+    for item, result in zip(story_inputs, story_prediction["items"]):
+        validate_story_prediction(result, item["id"])
     job = call(args.url, f"/services/ml/models/{model_id}/train", body={
         "teacher": "dataset", "mode": "incremental", "limit": args.training_limit,
     })
@@ -200,12 +237,16 @@ def main(argv=None):
         and len(current["versions"]) == len(model["versions"])
     ), "Skipped training changed the ready model or version history"
     results.append({"kind": "encoder", "model_id": model_id, "version": model["version"],
-                    "dataset_labels": labelled, "teacher_inference_items": 0,
-                    "scored": scored["stored"], "mentions": analytics["summary"]["mentions"],
-                    "timeline_periods": len(periods), "evidence": len(evidence),
-                    "new_text_score": prediction["items"][0]["score"], "incremental": "skipped"})
+                    "dataset_labels": labelled, "story_dataset_labels": evaluated_stories,
+                    "story_excluded": metrics.get("story_excluded_items", 0),
+                    "teacher_inference_items": 0, "scored": scored["stored"],
+                    "mentions": analytics["summary"]["mentions"], "timeline_periods": len(periods),
+                    "evidence": len(evidence), "new_text_score": prediction["items"][0]["score"],
+                    "comment_holdout": holdout["teacher_silver"], "story_holdout": story_holdout["teacher_silver"],
+                    "story_inference": len(story_inputs), "incremental": "skipped"})
     proof = {"status": "passed", "dataset": dataset["name"], "entity": entity, "source": "hn_snapshot", "label_source": "dataset",
-             "dataset_rows": len(expected), "label_sources": dataset["sources"], "labels": dataset["classes"],
+             "dataset_rows": len(expected), "story_dataset_rows": expected_story_items,
+             "label_sources": dataset["sources"], "labels": dataset["classes"],
              "reference_kind": "prelabelled silver dataset; not independent human gold",
              "imported": received, "import_batches": batches, "unique_stored_ids": len(set(ids)),
              "anonymous_HTTP": 401, "viewer_write_HTTP": 403, "models": results}

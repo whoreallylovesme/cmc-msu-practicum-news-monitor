@@ -9,8 +9,9 @@ python3 -m pip install -r demo/requirements.txt
 python3 demo/start.py --config demo/kubernetes.yaml
 ```
 
-Команда запускает пять основных сервисов, импортирует 1200 комментариев о
-Kubernetes, обучает Student, проверяет API и оставляет UI работающим.
+Команда запускает пять основных сервисов, импортирует 1200 комментариев из
+снимка Kubernetes, обучает одного Student на story и comment уровнях, проверяет API
+и оставляет UI работающим.
 Дашборд: http://127.0.0.1:8080/. Общий Swagger:
 http://127.0.0.1:8080/gateway-docs.
 
@@ -39,30 +40,34 @@ docker compose -p hn-monitor-demo-kubernetes down
 ```
 
 E2E проверяет полный импорт без дублей, fingerprints, права 401/403, обучение,
+отдельные story/comment holdout-метрики, story inference тем же artifact,
 предсказания всех комментариев, аналитику, HTML-отчёт, новый текст и неизменный
 incremental → `skipped`.
 
 ## Регенерация Kubernetes-снимка
 
 `prepare.yaml` задаёт сущность, алиасы, фиксированное окно, лимиты обсуждений и
-комментариев, выходные файлы и URL Teacher. `operation` принимает `collect`,
-`label` или `all`.
+комментариев, выходные файлы и URL Teacher. `operation` и `story_operation`
+принимают `collect`, `label` или `all`.
 
 ```sh
 python3 demo/prepare.py --config demo/prepare.yaml
+python3 demo/prepare_stories.py --config demo/prepare.yaml
 ```
 
-Сбор выбирает наиболее обсуждаемые треды среди первых 100 search hits на термин и применяет один глобальный
-SHA256-cap без квот по тональности, direct mentions или root/reply. Перед `label` или `all`
-Teacher уже должен быть запущен: для нативного демо используйте `teacher_url` порта 8105,
-для Docker — опубликованный порт Teacher (по умолчанию 8082) и `with_teacher: true`.
-Teacher
-размечает все выбранные комментарии. `label_cache` позволяет продолжить разметку
-после остановки; при смене revision Teacher нужен новый cache.
+Сбор комментариев выбирает наиболее обсуждаемые треды среди первых 100 search hits
+на термин и применяет один глобальный SHA256-cap без квот по тональности, direct
+mentions или root/reply. Story-подготовка добавляет широкую HN-выдачу без entity
+query; Teacher C/F размечает все кандидаты, включая story из comment-снимка.
+Перед `label` или `all` Teacher уже должен быть запущен: для нативного демо
+используйте `teacher_url` порта 8105, для Docker — опубликованный порт Teacher
+(по умолчанию 8082) и `with_teacher: true`. `label_cache` и `story_label_cache`
+позволяют продолжить разметку после остановки; при смене revision Teacher нужен
+новый cache.
 
-Metadata содержит только источник, окно, параметры выборки, размеры, покрытие по
-неделям, Teacher revision и SHA-256. Метки остаются model-generated silver, а не
-человеческой оценкой.
+Metadata содержит источник, окно, параметры выборки, размеры, покрытие по неделям,
+Teacher revision и SHA-256. Story-метки используют только title и HN self-text.
+Все метки остаются model-generated silver, а не человеческой оценкой.
 
 ## Нативный запуск
 

@@ -8,3 +8,4 @@ pipeline:
   teacher: dataset
   training_limit: 1200
 snapshot_path: demo/data/kubernetes.json
+story_snapshot_path: demo/data/kubernetes-stories.json

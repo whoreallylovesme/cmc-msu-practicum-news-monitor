@@ -1,4 +1,4 @@
-"""Entity-conditioned ModernBERT with a frozen backbone and coarse LoRA/head student."""
+"""Entity-conditioned ModernBERT with a frozen backbone and two-level story/comment LoRA student."""
 
 import copy
 from contextlib import nullcontext
@@ -22,7 +22,8 @@ from lib.ml.sentiment import CHOICES, OFF_TOPIC
 
 LOGGER = logging.getLogger(__name__)
 MODEL_LOCK = threading.RLock()
-INPUT_FORMAT = "target-comment-parent-title-v1"
+INPUT_FORMAT = "target-input-type-story-comment-v3"
+FORMAT_VERSION = 3
 PROBABILITY_MODEL = "coarse-factorized"
 COMPANIONS = ("config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json")
 _RUNTIME = None
@@ -156,7 +157,9 @@ def _load(bundle, lora, state=None, dropout=None):
     return model, tokenizer, device
 
 
-def _examples(items, entity, aliases):
+def _examples(items, entity, aliases, input_type="comment"):
+    if input_type not in {"story", "comment"}:
+        raise ValueError("Student input type must be story or comment")
     targets, documents = [], []
     for item in items:
         target = str(item.get("entity") or entity).strip()
@@ -164,16 +167,21 @@ def _examples(items, entity, aliases):
             raise ValueError("The student needs a target entity")
         known_as = aliases if target.casefold() == entity.casefold() else []
         targets.append("Target entity: " + target + ("\nAliases: " + ", ".join(known_as) if known_as else ""))
-        documents.append(
-            "Comment:\n" + str(item.get("text") or "")
-            + "\n\nParent comment (context only):\n" + str(item.get("parent_text") or "")
-            + "\n\nStory title (context only):\n" + str(item.get("story_title") or "")
-        )
+        if input_type == "story":
+            title = item.get("title") or item.get("story_title") or ""
+            description = item.get("description") or item.get("text") or ""
+            documents.append("Input type: story\nTitle:\n" + str(title) + "\n\nDescription:\n" + str(description))
+        else:
+            documents.append(
+                "Input type: comment\nComment:\n" + str(item.get("text") or "")
+                + "\n\nParent comment (context only):\n" + str(item.get("parent_text") or "")
+                + "\n\nStory title (context only):\n" + str(item.get("story_title") or "")
+            )
     return targets, documents
 
 
-def _batch(tokenizer, items, entity, aliases, bundle, device):
-    targets, documents = _examples(items, entity, aliases)
+def _batch(tokenizer, items, entity, aliases, bundle, device, input_type="comment"):
+    targets, documents = _examples(items, entity, aliases, input_type=input_type)
     encoded = tokenizer(
         targets, documents, max_length=bundle["max_length"], truncation="only_second",
         padding=True, return_tensors="pt", return_token_type_ids=False,
@@ -191,8 +199,9 @@ def _state(model):
 def _validate_artifact(artifact):
     if "encoder_state" in artifact:
         raise ValueError("Encoder overrides are not supported")
-    if (artifact.get("kind") != "encoder" or artifact.get("input_format") != INPUT_FORMAT
-            or artifact.get("probability_model") != PROBABILITY_MODEL):
+    if artifact.get("input_format") != INPUT_FORMAT or artifact.get("format_version") != FORMAT_VERSION:
+        raise ValueError("Unsupported Student input_format/format_version; retrain a two-level artifact")
+    if artifact.get("kind") != "encoder" or artifact.get("probability_model") != PROBABILITY_MODEL:
         raise ValueError("Only coarse-factorized ModernBERT encoder artifacts are supported")
 
 
@@ -200,7 +209,8 @@ def _identity(artifact):
     digest = hashlib.sha256(json.dumps({
         "base": _base_identity(artifact["encoder"]), "lora": artifact["lora"],
         "entity": artifact["entity"], "aliases": artifact["aliases"],
-        "input_format": artifact["input_format"], "probability_model": PROBABILITY_MODEL,
+        "input_format": artifact["input_format"], "format_version": artifact["format_version"],
+        "probability_model": PROBABILITY_MODEL,
         "training": artifact.get("training"), "runtime": {
             name: artifact["encoder"][name] for name in ("device", "dtype", "max_length", "threads")
         },
@@ -221,13 +231,30 @@ def _log_probabilities(logits, torch, temperature=1.0):
     return joint if temperature == 1 else torch.log_softmax(joint / temperature, dim=-1)
 
 
-def _loss(logits, expected, temperature, torch):
+def _weighted_mean(losses, sample_weights):
+    if sample_weights is None:
+        return losses.mean()
+    if sample_weights.shape != losses.shape:
+        raise ValueError("Student sample weights must match the per-example losses")
+    return (losses * sample_weights.float()).mean()
+
+
+def _loss(logits, expected, temperature, torch, sample_weights=None):
     log_probabilities = _log_probabilities(logits, torch, temperature)
     if temperature != 1.0:
         expected = expected.pow(1.0 / temperature)
         expected = expected / expected.sum(dim=-1, keepdim=True)
     losses = torch.nn.functional.kl_div(log_probabilities, expected, reduction="none").sum(dim=-1)
-    return losses.mean() * temperature ** 2
+    return _weighted_mean(losses, sample_weights) * temperature ** 2
+
+
+def _story_loss(logits, expected, torch, sample_weights=None):
+    if logits.ndim != 2 or logits.shape[-1] != 4:
+        raise ValueError("Two-level student requires four output logits")
+    losses = torch.nn.functional.binary_cross_entropy_with_logits(
+        logits[:, 3].float(), expected.float(), reduction="none",
+    )
+    return _weighted_mean(losses, sample_weights)
 
 
 def _training_targets(items, targets):
@@ -240,9 +267,52 @@ def _training_targets(items, targets):
                             targets[:, 3:OFF_TOPIC].sum(axis=1), targets[:, OFF_TOPIC]))
 
 
+def _story_training_targets(items, targets):
+    targets = np.asarray(targets, dtype=np.float32)
+    if (targets.shape != (len(items), len(CHOICES)) or not len(items)
+            or not np.isfinite(targets).all() or (targets < 0).any() or (targets.sum(axis=1) <= 0).any()):
+        raise ValueError("Story training needs finite nonnegative six-class teacher targets")
+    targets = targets / targets.sum(axis=1, keepdims=True)
+    return targets[:, OFF_TOPIC].astype(np.float32, copy=True)
+
+
+def _comment_balancing(targets):
+    values = np.asarray(targets, dtype=np.float64)
+    if (values.ndim != 2 or values.shape[1] != 4 or not len(values)
+            or not np.isfinite(values).all() or (values < 0).any()):
+        raise ValueError("Comment class balancing needs finite nonnegative four-class targets")
+    labels = np.where(values[:, 3] >= 0.5, 3, values[:, :3].argmax(axis=1))
+    counts = np.bincount(labels, minlength=4).astype(np.float64)
+    class_weights = np.zeros(4, dtype=np.float64)
+    present = counts > 0
+    class_weights[present] = 1 / counts[present]
+    weights = class_weights[labels]
+    normalizer = weights.mean()
+    class_weights /= normalizer
+    weights /= normalizer
+    return weights.astype(np.float32), class_weights
+
+
+def _story_balancing(targets):
+    values = np.asarray(targets, dtype=np.float64)
+    if (values.ndim != 1 or not len(values) or not np.isfinite(values).all()
+            or ((values < 0) | (values > 1)).any()):
+        raise ValueError("Story class balancing needs finite soft binary targets")
+    offtopic_mass = float(values.sum())
+    relevant_mass = float(len(values) - offtopic_mass)
+    if offtopic_mass <= 0 or relevant_mass <= 0:
+        raise ValueError("Story class balancing needs both relevant and off-topic mass")
+    positive_weight = offtopic_mass / relevant_mass
+    weights = np.where(values < 0.5, positive_weight, 1.0)
+    weights /= weights.mean()
+    if not np.isfinite(positive_weight) or not np.isfinite(weights).all():
+        raise ValueError("Story class balancing produced non-finite weights")
+    return weights.astype(np.float32), float(positive_weight)
+
+
 def _snapshot(model, bundle, lora, entity, aliases, training, statistic):
     return {
-        "format_version": 2, "kind": "encoder", "input_format": INPUT_FORMAT,
+        "format_version": FORMAT_VERSION, "kind": "encoder", "input_format": INPUT_FORMAT,
         "probability_model": PROBABILITY_MODEL,
         "decision_rule": "marginal-relevance-p-f-below-half-v1", "score_statistic": statistic,
         "entity": entity, "aliases": list(aliases), "encoder": copy.deepcopy(bundle), "lora": dict(lora),
@@ -268,13 +338,25 @@ def _optimizer_groups(named, learning_rate, head_learning_rate, pretrained_head_
     return groups
 
 
-def fit(items, targets, config, prior=None, on_epoch=None):
+def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, story_targets=None):
     global _RUNTIME
     settings = config["student_encoder"]
     bundle = prepare(config)
     entity = str(config.get("entity") or "").strip()
     aliases = list(config.get("aliases", []))
+    if stories is None or story_targets is None:
+        raise ValueError("Training needs non-empty story examples and teacher targets")
     targets = _training_targets(items, targets)
+    story_targets = _story_training_targets(stories, story_targets)
+    if len(items) < 2 or len(stories) < 2:
+        raise ValueError("Training needs at least two train records per level")
+    comment_weights, comment_class_weights = _comment_balancing(targets)
+    story_weights, story_positive_weight = _story_balancing(story_targets)
+    balancing = {
+        "class_balanced": True,
+        "comment_class_weights": comment_class_weights.tolist(),
+        "story_positive_weight": story_positive_weight,
+    }
     dropout = settings.get("dropout")
     _dropout_overrides(dropout)
     lora = {"rank": int(settings.get("lora_rank", 8)), "alpha": int(settings.get("lora_alpha", 16)),
@@ -284,8 +366,9 @@ def fit(items, targets, config, prior=None, on_epoch=None):
     if prior is not None:
         if "encoder_state" in prior:
             raise ValueError("Encoder overrides are not supported; train from scratch")
-        if (prior.get("kind") != "encoder" or prior.get("input_format") != INPUT_FORMAT
-                or not isinstance(prior.get("encoder"), dict)
+        if prior.get("input_format") != INPUT_FORMAT or prior.get("format_version") != FORMAT_VERSION:
+            raise ValueError("Student input_format/format_version changed; train from scratch")
+        if (prior.get("kind") != "encoder" or not isinstance(prior.get("encoder"), dict)
                 or prior.get("probability_model") != PROBABILITY_MODEL):
             raise ValueError("Student base, entity or LoRA architecture changed; train from scratch")
         if (_base_identity(prior["encoder"]) != _base_identity(bundle)
@@ -339,8 +422,12 @@ def fit(items, targets, config, prior=None, on_epoch=None):
         )
         LOGGER.info("Student encoder: frozen backbone, AMP %s", amp_dtype or "disabled")
         model.train()
+        tagged = [("comment", index) for index in range(len(items))]
+        tagged += [("story", index) for index in range(len(stories))]
+        task_data = (("comment", items, targets, comment_weights),
+                     ("story", stories, story_targets, story_weights))
         total_loss, batches, steps, seen, completed_epochs = 0.0, 0, 0, 0, 0
-        count = math.ceil(len(items) / bundle["batch_size"])
+        count = math.ceil(len(tagged) / bundle["batch_size"])
         planned_steps = epochs * math.ceil(count / accumulation)
         if max_steps is not None:
             planned_steps = min(planned_steps, max_steps)
@@ -348,22 +435,34 @@ def fit(items, targets, config, prior=None, on_epoch=None):
         training_started = time.perf_counter()
         training = {}
         for epoch in range(epochs):
-            order = rng.permutation(len(items))
+            order = rng.permutation(len(tagged))
             optimizer.zero_grad(set_to_none=True)
             epoch_loss = 0.0
-            for batch_index, start in enumerate(range(0, len(items), bundle["batch_size"])):
+            for batch_index, start in enumerate(range(0, len(tagged), bundle["batch_size"])):
                 selected = order[start:start + bundle["batch_size"]]
-                batch = _batch(tokenizer, [items[int(index)] for index in selected], entity, aliases, bundle, device)
-                with torch.autocast(device_type=device_type, dtype=torch.bfloat16) if amp_dtype is not None else nullcontext():
-                    logits = model(**batch).logits
-                    expected = torch.as_tensor(targets[selected], device=device, dtype=torch.float32)
-                    loss = _loss(logits, expected, temperature, torch)
-                if not torch.isfinite(loss):
-                    raise ValueError("Student training produced a non-finite loss")
+                selected_records = [tagged[int(index)] for index in selected]
                 group_start = (batch_index // accumulation) * accumulation * bundle["batch_size"]
-                group_items = min(accumulation * bundle["batch_size"], len(items) - group_start)
-                (loss * len(selected) / group_items).backward()
-                value = float(loss.detach().cpu())
+                group_items = min(accumulation * bundle["batch_size"], len(tagged) - group_start)
+                terms = []
+                with torch.autocast(device_type=device_type, dtype=torch.bfloat16) if amp_dtype is not None else nullcontext():
+                    for input_type, source, expected_values, weight_values in task_data:
+                        indices = [index for task, index in selected_records if task == input_type]
+                        if not indices:
+                            continue
+                        batch = _batch(tokenizer, [source[index] for index in indices], entity, aliases,
+                                       bundle, device, input_type=input_type)
+                        logits = model(**batch).logits
+                        expected = torch.as_tensor(expected_values[indices], device=device, dtype=torch.float32)
+                        sample_weights = torch.as_tensor(weight_values[indices], device=device, dtype=torch.float32)
+                        loss = (_story_loss(logits, expected, torch, sample_weights=sample_weights)
+                                if input_type == "story"
+                                else _loss(logits, expected, temperature, torch, sample_weights=sample_weights))
+                        terms.append((loss, len(indices)))
+                combined_loss = sum(loss * size for loss, size in terms) / len(selected)
+                if not torch.isfinite(combined_loss):
+                    raise ValueError("Student training produced a non-finite loss")
+                sum(loss * size / group_items for loss, size in terms).backward()
+                value = float(combined_loss.detach().cpu())
                 epoch_loss += value
                 total_loss += value
                 batches += 1
@@ -375,19 +474,20 @@ def fit(items, targets, config, prior=None, on_epoch=None):
                     steps += 1
                     if steps == 1 or log_every > 0 and steps % log_every == 0:
                         elapsed = time.perf_counter() - training_started
-                        LOGGER.info("Student step %d/%d: KL %.5f, examples %d, elapsed %.1fs, ETA %.1fs",
+                        LOGGER.info("Student step %d/%d: loss %.5f, examples %d, elapsed %.1fs, ETA %.1fs",
                                     steps, planned_steps, value, seen, elapsed, elapsed / steps * (planned_steps - steps))
                     if max_steps is not None and steps >= max_steps:
                         break
             if batch_index + 1 == count:
                 completed_epochs += 1
-            LOGGER.info("Student epoch %d/%d: KL %.5f, optimizer steps %d", epoch + 1, epochs, epoch_loss / (batch_index + 1), steps)
+            LOGGER.info("Student epoch %d/%d: loss %.5f, optimizer steps %d", epoch + 1, epochs, epoch_loss / (batch_index + 1), steps)
             training = {"max_steps": max_steps, "optimizer_steps": steps, "examples_seen": seen,
                         "epochs_requested": epochs, "epochs_completed": completed_epochs,
                         "seed": seed, "gradient_accumulation": accumulation,
                         "distillation_temperature": temperature,
                         "gradient_checkpointing": bool(settings.get("gradient_checkpointing", False)),
                         "amp_dtype": amp_dtype, "probability_model": PROBABILITY_MODEL,
+                        **balancing,
                         "optimizer": {"name": "AdamW", "state_restored": False,
                                       "learning_rate": learning_rate,
                                       "head_learning_rate": head_learning_rate,
@@ -418,8 +518,9 @@ def fit(items, targets, config, prior=None, on_epoch=None):
             "epochs": completed_epochs, "epochs_requested": epochs, "max_steps": max_steps,
             "iterations": steps, "examples_seen": seen, "objective": total_loss / batches,
             "warm_started": prior is not None, "base_encoder_frozen": True,
-            "training_method": "Three-class conditional tone and learned relevance; joint Teacher A-F coarse KL",
+            "training_method": "Story relevance soft binary Teacher F; comment joint Teacher A-F coarse KL distillation",
             "amp_dtype": amp_dtype, "probability_model": PROBABILITY_MODEL,
+            **balancing,
             "encoder_sha256": bundle["files"]["model.safetensors"]["sha256"],
             "elapsed_seconds": time.perf_counter() - started, "device": device,
             "optimizer": copy.deepcopy(training["optimizer"]),
@@ -429,9 +530,11 @@ def fit(items, targets, config, prior=None, on_epoch=None):
         return artifact, optimization
 
 
-def predict(artifact, items):
+def _predict_logits(artifact, items, input_type):
     global _RUNTIME
     _validate_artifact(artifact)
+    if not items:
+        return np.empty((0, 4), dtype=np.float32)
     with MODEL_LOCK:
         import torch
 
@@ -447,13 +550,34 @@ def predict(artifact, items):
         size = artifact["encoder"]["batch_size"]
         with torch.inference_mode():
             for start in range(0, len(items), size):
-                batch = _batch(tokenizer, items[start:start + size], artifact["entity"], artifact["aliases"], artifact["encoder"], device)
-                logits = model(**batch).logits
-                coarse = _log_probabilities(logits, torch).exp()
-                probabilities = coarse.new_zeros((len(coarse), len(CHOICES)))
-                probabilities[:, [0, 2, 4, OFF_TOPIC]] = coarse
-                values.append(probabilities.cpu().numpy())
-        probabilities = np.concatenate(values).astype(np.float64)
-        if not np.isfinite(probabilities).all():
-            raise ValueError("Student inference produced non-finite probabilities")
-        return probabilities
+                batch = _batch(tokenizer, items[start:start + size], artifact["entity"], artifact["aliases"],
+                               artifact["encoder"], device, input_type=input_type)
+                values.append(model(**batch).logits.float().cpu().numpy())
+        logits = np.concatenate(values)
+        if not np.isfinite(logits).all():
+            raise ValueError("Student inference produced non-finite logits")
+        return logits
+
+
+def predict(artifact, items):
+    import torch
+
+    logits = torch.from_numpy(_predict_logits(artifact, items, "comment"))
+    coarse = _log_probabilities(logits, torch).exp()
+    probabilities = coarse.new_zeros((len(coarse), len(CHOICES)))
+    probabilities[:, [0, 2, 4, OFF_TOPIC]] = coarse
+    values = probabilities.numpy().astype(np.float64)
+    if not np.isfinite(values).all():
+        raise ValueError("Student inference produced non-finite probabilities")
+    return values
+
+
+def predict_stories(artifact, items):
+    import torch
+
+    logits = torch.from_numpy(_predict_logits(artifact, items, "story"))
+    offtopic = logits[:, 3].sigmoid().numpy().astype(np.float64)
+    probabilities = np.column_stack((1 - offtopic, offtopic))
+    if not np.isfinite(probabilities).all():
+        raise ValueError("Student story inference produced non-finite probabilities")
+    return probabilities

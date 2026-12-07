@@ -33,11 +33,16 @@ def load_project_config() -> dict:
     values = load_config(path)
     if os.environ.get("MONITOR_DATASET_PATH"):
         values["snapshot_path"] = os.environ["MONITOR_DATASET_PATH"]
+    if os.environ.get("MONITOR_STORY_DATASET_PATH"):
+        values["story_snapshot_path"] = os.environ["MONITOR_STORY_DATASET_PATH"]
     config = ProjectConfig.model_validate(values).model_dump()
-    snapshot = Path(config["snapshot_path"])
-    if not snapshot.is_absolute():
-        snapshot = path.resolve().parent / snapshot
-    config["snapshot_path"] = str(snapshot)
+    for key in ("snapshot_path", "story_snapshot_path"):
+        if not config.get(key):
+            continue
+        selected = Path(config[key])
+        if not selected.is_absolute():
+            selected = path.resolve().parent / selected
+        config[key] = str(selected)
     return config
 
 
