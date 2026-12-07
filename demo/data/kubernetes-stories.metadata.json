@@ -1,0 +1,49 @@
+{
+  "dataset_kind": "teacher_silver_story_relevance",
+  "entity": "Kubernetes",
+  "source_api": "https://hn.algolia.com/api/v1",
+  "stories": 146,
+  "classes": {
+    "F": 130,
+    "C": 16
+  },
+  "splits": {
+    "train:F": 104,
+    "train:C": 13,
+    "holdout:F": 26,
+    "holdout:C": 3
+  },
+  "teacher_revision": "gguf-a21ced01b793aab9815122ee144f428205e6f73eed824dd17bb6512a819a744d",
+  "sha256": "8cb88119bf7b91f56b50ad44ba5b999361062c83c9e9197e21875c7757651c94",
+  "selection": "Comment-snapshot stories and broad HN candidates are all classified by Teacher C/F; broad candidates are sampled by SHA-256 without entity query.",
+  "limitation": "Title and HN self-text only; external articles are not fetched. Broad candidates come from configured chronological pages rather than the full window, so origin and class can be correlated. Enriched Teacher silver sample, not live prevalence or human gold.",
+  "origins": {
+    "broad_hn": {
+      "stories": 120,
+      "classes": {
+        "F": 120
+      },
+      "splits": {
+        "train:F": 98,
+        "holdout:F": 22
+      },
+      "min_published_at": "2025-06-30T16:01:18+00:00",
+      "max_published_at": "2025-06-30T23:58:59+00:00"
+    },
+    "comment_snapshot": {
+      "stories": 26,
+      "classes": {
+        "F": 10,
+        "C": 16
+      },
+      "splits": {
+        "train:F": 6,
+        "train:C": 13,
+        "holdout:F": 4,
+        "holdout:C": 3
+      },
+      "min_published_at": "2025-01-16T09:57:59+00:00",
+      "max_published_at": "2025-06-19T12:00:54+00:00"
+    }
+  }
+}

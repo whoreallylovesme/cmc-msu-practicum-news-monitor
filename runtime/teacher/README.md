@@ -40,7 +40,7 @@ model_weights:
 
 ```sh
 MODEL_LOCAL_PATH=/absolute/path/model.gguf \
-docker compose -p hn-monitor-demo-1k \
+docker compose -p hn-monitor-demo-kubernetes \
   -f docker-compose.yml -f docker-compose.local-model.yml \
   --profile training up --build --wait
 ```

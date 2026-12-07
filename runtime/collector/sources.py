@@ -4,7 +4,6 @@ import base64
 import binascii
 import hashlib
 import json
-import re
 import time
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -45,10 +44,6 @@ def aliases_for(entity, aliases):
     for term in [entity, *aliases]:
         unique.setdefault(term.casefold(), term)
     return list(unique.values())
-
-
-def topic_patterns(terms):
-    return [re.compile(r"(?<!\w)" + re.escape(term) + r"(?!\w)", re.IGNORECASE) for term in terms]
 
 
 def cursor_scope(source, terms):
@@ -108,17 +103,15 @@ class ArchiveSource(NewsProvider):
     def __init__(self, path, name="archive", description="Saved discussions", chronological=False):
         super().__init__(name, description)
         with path.open(encoding="utf-8") as fixture:
-            self.stories = [archive_news(story) for story in json.load(fixture) if story["comments"]]
+            self.news = [archive_news(story) for story in json.load(fixture) if story["comments"]]
         self.chronological = chronological
 
     def batch(self, terms, cursor, limit):
         scope = cursor_scope(self.name, terms)
         offset = decode_cursor(cursor, scope, ["offset"])["offset"] if cursor else 0
-        patterns = topic_patterns(terms)
         items = [
             (story, comment)
-            for story in self.stories
-            if any(pattern.search(story.title) for pattern in patterns)
+            for story in self.news
             for comment in story.comments
         ]
         if self.chronological:
@@ -147,7 +140,7 @@ class HackerNewsSource(NewsProvider):
         self.request_budget = config["requests_per_batch"]
         self.max_response_bytes = config["max_response_bytes"]
         if self.request_budget < 2:
-            raise ValueError("live.requests_per_batch must allow a search and a thread request (at least 2)")
+            raise ValueError("live.requests_per_batch must allow one search and at least one thread request")
         if self.page_size < 1:
             raise ValueError("live.stories_per_page must be positive")
         self.lock = Lock()
@@ -181,60 +174,63 @@ class HackerNewsSource(NewsProvider):
             raise RuntimeError("Hacker News API request failed") from exc
 
     def batch(self, terms, cursor, limit):
+        raise RuntimeError("Live comments require ML story selection; use the stories and threads endpoints")
+
+    def stories(self, terms, cursor, limit):
         scope = cursor_scope(self.name, terms)
-        keys = ["until", "alias", "page", "hit", "comment"]
+        keys = ["until", "page", "hit"]
         state = decode_cursor(cursor, scope, keys) if cursor else dict(
-            until=int(time.time()), alias=0, page=0, hit=0, comment=0,
+            until=int(time.time()), page=0, hit=0,
         )
-        if state["until"] > int(time.time()) + 1 or state["alias"] > len(terms):
+        if state["until"] > int(time.time()) + 1:
             raise ValueError("Invalid Hacker News cursor position")
-        patterns = topic_patterns(terms)
         items = []
-        count = 0
-        requests_left = self.request_budget
-        while state["alias"] < len(terms) and count < limit and requests_left > 1:
-            alias = state["alias"]
-            search = self.get("/search_by_date", {
-                "query": terms[alias],
-                "tags": "story",
-                "numericFilters": f'created_at_i>={state["until"] - self.lookback},created_at_i<={state["until"]}',
-                "page": state["page"],
-                "hitsPerPage": self.page_size,
-            })
-            requests_left -= 1
-            hits = search.get("hits")
-            pages = search.get("nbPages")
-            if not isinstance(hits, list) or type(pages) is not int:
-                raise RuntimeError("Hacker News search returned an invalid page")
-            while state["hit"] < len(hits) and count < limit and requests_left > 0:
-                hit = hits[state["hit"]]
-                if not isinstance(hit, dict):
-                    raise RuntimeError("Hacker News search returned an invalid story")
-                title = clean_text(hit.get("title"))
-                first_alias = next((i for i, pattern in enumerate(patterns) if pattern.search(title)), None)
-                story_id = str(hit.get("objectID", ""))
-                if story_id.isdecimal() and first_alias == alias:
-                    story = self.get(f"/items/{story_id}")
-                    requests_left -= 1
-                    news = hacker_news_story(story, story_id, title, state["until"])
-                    offset = state["comment"]
-                    page = news.comments[offset:offset + limit - count]
-                    if page:
-                        items.append(replace(news, comments=page))
-                        count += len(page)
-                    if offset + len(page) < len(news.comments):
-                        state["comment"] += len(page)
-                        break
-                state["comment"] = 0
-                state["hit"] += 1
-            if state["hit"] >= len(hits):
-                state["page"] += 1
-                state["hit"] = 0
-                state["comment"] = 0
-                if state["page"] >= pages or not hits:
-                    state.update(alias=alias + 1, page=0)
-        next_cursor = encode_cursor(scope, state) if state["alias"] < len(terms) else None
+        seen = set()
+        limit = min(limit, self.page_size, self.request_budget - 1)
+        search = self.get("/search_by_date", {
+            "tags": "story",
+            "numericFilters": f'created_at_i>={state["until"] - self.lookback},created_at_i<={state["until"]}',
+            "page": state["page"],
+            "hitsPerPage": self.page_size,
+        })
+        hits = search.get("hits")
+        pages = search.get("nbPages")
+        if not isinstance(hits, list) or type(pages) is not int or pages < 0:
+            raise RuntimeError("Hacker News search returned an invalid page")
+        finished = False
+        while state["hit"] < len(hits) and len(items) < limit:
+            hit = hits[state["hit"]]
+            state["hit"] += 1
+            if not isinstance(hit, dict):
+                raise RuntimeError("Hacker News search returned an invalid story")
+            story_id = str(hit.get("objectID", ""))
+            if not story_id.isdecimal() or story_id in seen:
+                continue
+            seen.add(story_id)
+            stamp = timestamp(hit)
+            date = datetime.fromtimestamp(stamp if stamp is not None else state["until"], tz=timezone.utc)
+            items.append(News(
+                id=story_id, source=self.name, date=date,
+                title=clean_text(hit.get("title")),
+                description=clean_text(hit.get("story_text") or hit.get("text")),
+                url=f"https://news.ycombinator.com/item?id={story_id}",
+            ))
+        if state["hit"] >= len(hits):
+            state["page"] += 1
+            state["hit"] = 0
+            if state["page"] >= pages or not hits:
+                finished = True
+        next_cursor = None if finished else encode_cursor(scope, state)
         return items, next_cursor
+
+    def thread(self, story_id):
+        if not story_id.isdecimal():
+            raise ValueError("Hacker News story IDs must be decimal")
+        story = self.get(f"/items/{story_id}")
+        if not story:
+            return None
+        title = clean_text(story.get("title"))
+        return hacker_news_story(story, story_id, title, int(time.time()))
 
 
 def timestamp(node):

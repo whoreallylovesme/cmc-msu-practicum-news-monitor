@@ -34,8 +34,24 @@ class PipelineConfig(BaseModel):
 class ProjectConfig(BaseModel):
     monitoring: MonitoringConfig
     pipeline: PipelineConfig = Field(default_factory=PipelineConfig)
-    offline_demo: bool
-    path_to_offline_demo_data: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    snapshot_path: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    story_snapshot_path: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]] = None
+
+
+class Story(BaseModel):
+    id: Identifier
+    published_at: datetime
+    title: str = Field(max_length=4096)
+    text: str = Field(default="", max_length=65536)
+    url: str = Field(min_length=1, max_length=4096)
+    source: Identifier
+
+    @field_validator("published_at")
+    @classmethod
+    def normalize_time(cls, value: datetime) -> datetime:
+        if value.utcoffset() is None:
+            raise ValueError("published_at must include a timezone")
+        return value.astimezone(timezone.utc)
 
 
 class Comment(BaseModel):

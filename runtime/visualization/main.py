@@ -19,7 +19,6 @@ ROOT = Path(__file__).resolve().parent
 CONFIG = load_config(ROOT / "config.yaml", env_var="VISUALIZATION_CONFIG")
 LOGGER = logging.getLogger(__name__)
 MASTER = os.environ.get("MASTER_URL", CONFIG["master_url"]).rstrip("/")
-SCHEMA_SERVICES = tuple(service for service, _ in SERVICES)
 
 app = FastAPI(title="News Monitor Visualization")
 
@@ -87,11 +86,18 @@ def gateway_schema(request: Request):
     return JSONResponse(merge_schemas(schemas, unavailable), headers={"cache-control": "no-store"})
 
 
+@app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "DELETE"], include_in_schema=False)
+async def public_api(path: str, request: Request):
+    body = await request.body()
+    result = await run_in_threadpool(gateway, request, "/api/" + path, body)
+    return forward(result)
+
+
 @app.api_route("/services/{service}/{path:path}",
                methods=["GET", "POST", "PUT", "DELETE"],
                include_in_schema=False)
 async def service_request(service: str, path: str, request: Request):
-    if service not in SCHEMA_SERVICES:
+    if service not in {"collector", "storage", "ml", "teacher"}:
         raise HTTPException(404, "Unknown service")
     body = await request.body()
     result = await run_in_threadpool(gateway, request, "/services/" + service + "/" + path, body)

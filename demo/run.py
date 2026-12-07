@@ -11,8 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from demo.support import load_demo_config
-from lib.cli.helpers import configure_logging
+from lib.cli.helpers import configure_logging, load_cli_config
 
 
 LOGGER = logging.getLogger(__name__)
@@ -24,13 +23,12 @@ def stop_on_term(_number, _frame):
 
 
 def main():
-    _config_path, settings = load_demo_config(ROOT / "demo/1k.yaml")
-    dataset = settings.get("dataset", "1k")
-    with_teacher = settings.get("with_teacher", True)
+    _config_path, settings = load_cli_config(ROOT / "demo/kubernetes.yaml")
+    with_teacher = settings.get("with_teacher", False)
     native = settings.get("native", {})
     base_port = int(native.get("base_port", 8100))
     configured_data = native.get("data_dir")
-    data_dir = Path(configured_data) if configured_data else ROOT / ".local-data" / f"demo-{dataset}"
+    data_dir = Path(configured_data) if configured_data else ROOT / ".local-data" / "demo-kubernetes"
     if not data_dir.is_absolute():
         data_dir = ROOT / data_dir
 
@@ -50,7 +48,6 @@ def main():
         "MASTER_URL": urls["web_master"],
         "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")])),
     }
-    common.setdefault("MONITOR_DATASET_PATH", str(ROOT / "demo" / "data" / f"hn_{dataset}.json"))
     common.setdefault("ML_ENCODER_CACHE_DIR", str(data_dir.resolve() / "ml" / "encoder-weights"))
     if with_teacher:
         common["TEACHER_SERVICE_URL"] = urls["teacher"]

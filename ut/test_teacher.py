@@ -235,7 +235,7 @@ class TeacherTests(unittest.TestCase):
         )
         self.assertEqual(settings["protocol"]["system_prompt"], expected)
         self.assertEqual(settings["model_revision"], "cdbee75f17c01a7cc42f958dc650907174af0554")
-        self.assertEqual(settings["revision"], "gguf-c2f59f95c438bf2ba74553bdf8b6ee21f166ed636990f3ad80e83721eec8d296")
+        self.assertEqual(settings["revision"], "gguf-a21ced01b793aab9815122ee144f428205e6f73eed824dd17bb6512a819a744d")
         self.assertEqual(settings["llama"]["chat_template_kwargs"], {"enable_thinking": False})
 
     def test_system_prompt_file_is_relative_to_yaml_without_model_specific_defaults(self):

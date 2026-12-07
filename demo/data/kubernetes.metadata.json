@@ -1,0 +1,66 @@
+{
+  "dataset_kind": "public_discussion_snapshot",
+  "source_api": "https://hn.algolia.com/api/v1",
+  "entity": "Kubernetes",
+  "aliases": [
+    "K8s"
+  ],
+  "window": {
+    "start_inclusive": "2025-01-01T00:00:00+00:00",
+    "end_exclusive": "2025-07-01T00:00:00+00:00"
+  },
+  "selection": {
+    "version": "kubernetes-hn-v1",
+    "stories": "most_commented_first_100_hits_per_term",
+    "story_limit": 30,
+    "comment_cap": "global_sha256",
+    "comment_limit": 1200
+  },
+  "fetched_at": "2026-12-07T18:36:36.866780+00:00",
+  "thread_count": 26,
+  "comment_count": 1200,
+  "min_comment_date": "2025-01-16T12:01:26+00:00",
+  "max_comment_date": "2025-07-02T12:22:35+00:00",
+  "weekly_comment_counts": {
+    "2025-01-13": 29,
+    "2025-01-20": 13,
+    "2025-01-27": 30,
+    "2025-02-03": 15,
+    "2025-02-10": 31,
+    "2025-02-17": 12,
+    "2025-03-03": 124,
+    "2025-03-10": 168,
+    "2025-03-17": 4,
+    "2025-03-24": 12,
+    "2025-04-07": 18,
+    "2025-04-28": 13,
+    "2025-05-05": 383,
+    "2025-05-12": 81,
+    "2025-05-19": 3,
+    "2025-06-16": 256,
+    "2025-06-23": 7,
+    "2025-06-30": 1
+  },
+  "limitation": "Purposive public HN sample; labels added later are model-generated silver, not human gold.",
+  "sha256": "e6304e68cf41036de38fa69655d49ced2b7e5af1484e2e8c148ed3a67db094b2",
+  "bytes": 2009481,
+  "prepared_labels": {
+    "kind": "model_generated_silver",
+    "teacher_revision": "gguf-c2f59f95c438bf2ba74553bdf8b6ee21f166ed636990f3ad80e83721eec8d296",
+    "input_hash_version": "teacher-full-context-v2",
+    "fingerprint_fields": [
+      "text",
+      "parent_text",
+      "story_title",
+      "story_id",
+      "parent_id"
+    ],
+    "classes": {
+      "C": 194,
+      "F": 433,
+      "B": 366,
+      "D": 207
+    },
+    "comments": 1200
+  }
+}

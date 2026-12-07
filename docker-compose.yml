@@ -23,8 +23,6 @@ services:
     build:
       context: .
       dockerfile: runtime/collector/Dockerfile
-    environment:
-      MONITOR_DATASET_PATH: ${MONITOR_DATASET_PATH:-}
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - collector-data:/data
@@ -47,7 +45,6 @@ services:
     environment:
       STORAGE_URL: http://storage:8000
       MONITOR_DATA_DIR: /data
-      MONITOR_DATASET_PATH: ${MONITOR_DATASET_PATH:-}
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - ml-data:/data
@@ -67,7 +64,6 @@ services:
       MONITOR_ADMIN_PASSWORD: ${MONITOR_ADMIN_PASSWORD:-admin-demo}
       MONITOR_VIEWER_USER: ${MONITOR_VIEWER_USER:-viewer}
       MONITOR_VIEWER_PASSWORD: ${MONITOR_VIEWER_PASSWORD:-viewer-demo}
-      MONITOR_DATASET_PATH: ${MONITOR_DATASET_PATH:-}
     ports:
       - "127.0.0.1:${MONITOR_API_PORT:-8081}:8000"
     volumes:

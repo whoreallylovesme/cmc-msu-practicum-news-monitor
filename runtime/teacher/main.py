@@ -14,7 +14,12 @@ for directory in (ROOT, BASE):
 
 from fastapi import FastAPI, HTTPException
 
-from lib.api.teacher import TeacherRequest, TeacherResponse
+from lib.api.teacher import (
+    StoryTeacherResponse,
+    StoryTeacherRequest,
+    TeacherRequest,
+    TeacherResponse,
+)
 from lib.cli.helpers import configure_logging
 from model import TeacherEngine, load_settings
 
@@ -61,6 +66,15 @@ def label(request: TeacherRequest):
         return ENGINE.label(request)
     except Exception as error:
         LOGGER.exception("The configured GGUF teacher could not produce labels")
+        raise HTTPException(503, "Teacher model is unavailable; check its configuration and logs") from error
+
+
+@app.post("/stories/label", response_model=StoryTeacherResponse)
+def label_stories(request: StoryTeacherRequest):
+    try:
+        return ENGINE.label_stories(request)
+    except Exception as error:
+        LOGGER.exception("The configured GGUF teacher could not produce story relevance labels")
         raise HTTPException(503, "Teacher model is unavailable; check its configuration and logs") from error
 
 

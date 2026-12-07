@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from lib.api.contracts import Identifier, ProviderName
@@ -39,10 +39,7 @@ CREDENTIALS = {
     for role, values in CONFIG["local_accounts"].items()
 }
 PROJECT = load_project_config()
-MONITORING = {
-    **PROJECT["monitoring"],
-    "source": "hn_snapshot" if PROJECT["offline_demo"] else PROJECT["monitoring"]["source"],
-}
+MONITORING = PROJECT["monitoring"]
 SCORE_SCALE = {"min": SCORE_MIN, "max": SCORE_MAX}
 
 app = FastAPI(
@@ -119,8 +116,10 @@ def prediction_key(model: dict) -> str:
 
 
 class ImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     entity: Identifier
-    source: ProviderName = "hn_snapshot"
+    source: Optional[ProviderName] = None
+    model_id: Optional[Identifier] = None
     cursor: Optional[str] = None
     limit: int = Field(default=100, ge=1, le=100)
 
@@ -136,6 +135,10 @@ class ImportResult(BaseModel):
     received: int
     stored: int
     next_cursor: Optional[str]
+    candidate_stories: Optional[int] = None
+    relevant_stories: Optional[int] = None
+    model_id: Optional[str] = None
+    version: Optional[int] = None
 
 
 class ScoreResult(BaseModel):
@@ -173,32 +176,23 @@ def service_schema(service: str):
                methods=["GET", "POST", "PUT", "DELETE"],
                include_in_schema=False)
 async def service_request(service: str, path: str, request: Request, current_role: str = Depends(role)):
-    if service not in SCHEMA_SERVICES:
+    if service not in {"collector", "storage", "ml", "teacher"}:
         raise HTTPException(404, "Unknown service")
     if any(part in {".", ".."} for part in path.split("/")):
         raise HTTPException(404, "Unknown service operation")
     read_model = service == "ml" and request.method == "GET"
-    if service != "web_master" and not read_model and current_role != "admin":
+    if not read_model and current_role != "admin":
         raise HTTPException(403, "Administrator access is required for internal service requests")
-    if service == "web_master":
-        if not (path.startswith("api/") or path == "health"):
-            raise HTTPException(404, "Unknown Web Master operation")
-        base_url = "http://web-master"
-    else:
-        base_url = TEACHER_URL if service == "teacher" else UPSTREAMS[service]
+    base_url = TEACHER_URL if service == "teacher" else UPSTREAMS[service]
     headers = {name: request.headers[name] for name in ("authorization", "content-type", "accept")
                if name in request.headers}
     body = await request.body()
     try:
-        options = {"params": list(request.query_params.multi_items()), "headers": headers, "content": body}
-        if service == "web_master":
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base_url) as client:
-                response = await client.request(request.method, "/" + path, **options)
-        else:
-            response = await run_in_threadpool(
-                httpx.request, request.method, base_url + "/" + path, **options,
-                timeout=CONFIG["timeouts"].get(service, CONFIG["timeouts"]["default"]),
-            )
+        response = await run_in_threadpool(
+            httpx.request, request.method, base_url + "/" + path,
+            params=list(request.query_params.multi_items()), headers=headers, content=body,
+            timeout=CONFIG["timeouts"].get(service, CONFIG["timeouts"]["default"]),
+        )
     except httpx.TimeoutException as error:
         LOGGER.exception("Service request timed out for %s", service)
         raise HTTPException(504, f"{service} timed out") from error
@@ -221,10 +215,8 @@ def public_config(current_role: str = Depends(role)):
         sources = []
     return {
         "role": current_role,
-        "entities": [entity_settings(MONITORING["query"])],
         "monitoring": MONITORING,
         "pipeline": PROJECT["pipeline"],
-        "offline_demo": PROJECT["offline_demo"],
         "sources": sources,
         "score_scale": SCORE_SCALE,
     }
@@ -247,26 +239,64 @@ def status():
     return {"services": {"web_master": health(), **results}, "loads": loads}
 
 
+def save_comments(entity, items):
+    stored = 0
+    for start in range(0, len(items), 5000):
+        result = upstream("storage", "POST", "/comments/batch",
+                          data={"entity": entity, "items": items[start:start + 5000]})
+        stored += result["stored"]
+    return {"stored": stored}
+
+
+def import_live(request, source):
+    model_id = request.model_id or PROJECT["pipeline"].get("model_id")
+    if not model_id:
+        raise HTTPException(409, "model_id is required for live story classification")
+    model = versioned_model(model_id, request.entity)
+    settings = entity_settings(request.entity)
+    batch = upstream("collector", "POST", "/stories", data={
+        "entity": request.entity, "source": source, "aliases": settings["aliases"],
+        "cursor": request.cursor, "limit": request.limit,
+    })
+    candidates = batch["items"]
+    selected = []
+    if candidates:
+        inputs = [{
+            **item, "story_id": item["id"], "story_title": item["title"], "description": item["text"],
+        } for item in candidates]
+        result = upstream("ml", "POST", f"/models/{model_id}/predict/stories",
+                          data={"items": inputs, "version": model["version"]})
+        expected_ids = {item["id"] for item in candidates}
+        predicted_ids = [row["story_id"] for row in result["items"]]
+        if len(predicted_ids) != len(candidates) or set(predicted_ids) != expected_ids:
+            raise HTTPException(502, "ML story predictions do not match the candidates")
+        selected = [row["story_id"] for row in result["items"] if row["relevant"]]
+    comments = []
+    if selected:
+        comments = upstream("collector", "POST", "/threads",
+                            data={"story_ids": selected, "source": source})["items"]
+    stored = save_comments(request.entity, comments)
+    return {
+        "source": batch["source"], "received": len(comments), "stored": stored["stored"],
+        "next_cursor": batch.get("next_cursor"), "candidate_stories": len(candidates),
+        "relevant_stories": len(selected), "model_id": model_id, "version": model["version"],
+    }
+
+
 @app.post("/api/import", dependencies=[Depends(admin)], response_model=ImportResult, tags=["Collection"])
 def import_batch(request: ImportRequest):
-    """Import one batch. Pass next_cursor back as cursor to continue the same collection."""
+    """Replay the snapshot or classify live stories before downloading their comments."""
+    source = request.source or MONITORING["source"]
+    if source == "hacker_news":
+        return import_live(request, source)
     settings = entity_settings(request.entity)
-    batch = upstream(
-        "collector",
-        "POST",
-        "/batches",
-        data={**request.model_dump(), "aliases": settings.get("aliases", [])},
-    )
+    batch = upstream("collector", "POST", "/batches", data={
+        **request.model_dump(exclude={"model_id"}), "source": source, "aliases": settings["aliases"],
+    })
     items = batch["items"]
-    stored = {"stored": 0}
-    if items:
-        stored = upstream(
-            "storage", "POST", "/comments/batch", data={"entity": request.entity, "items": items}
-        )
+    stored = save_comments(request.entity, items)
     return {
-        "source": batch["source"],
-        "received": len(items),
-        "stored": stored["stored"],
+        "source": batch["source"], "received": len(items), "stored": stored["stored"],
         "next_cursor": batch.get("next_cursor"),
     }
 
@@ -307,7 +337,6 @@ def comments(
 def score(request: ScoreRequest):
     """Score stored comments with a pinned model version and save the results."""
     model_id = request.model_id
-    entity_settings(request.entity)
     model = versioned_model(model_id, request.entity)
     processed = 0
     stored = 0

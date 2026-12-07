@@ -42,6 +42,25 @@ class NewsProvider(ABC):
     ) -> Tuple[List[News], Optional[str]]:
         """Return articles with their page of comments and an opaque continuation."""
 
+    def stories(
+        self, terms: List[str], cursor: Optional[str], limit: int,
+    ) -> Tuple[List[News], Optional[str]]:
+        raise RuntimeError("This provider does not expose unfiltered story candidates")
+
+
+def stories_as_dto(news_items: Iterable[News]) -> list[dict]:
+    return [
+        {
+            "id": story.id,
+            "published_at": story.date.isoformat(),
+            "title": story.title,
+            "text": story.description,
+            "url": story.url,
+            "source": story.source,
+        }
+        for story in news_items
+    ]
+
 
 def comments_as_dto(news_items: Iterable[News]) -> list[dict]:
     """Flatten normalized provider records to the public Collector wire format."""

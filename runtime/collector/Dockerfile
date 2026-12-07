@@ -10,7 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
 COPY lib ./lib
 COPY config.yaml ./config.yaml
 COPY runtime/collector ./runtime/collector
-COPY demo/data/hn_*.json ./demo/data/
+COPY demo/data ./demo/data
 WORKDIR /app/runtime/collector
 USER monitor
 EXPOSE 8000

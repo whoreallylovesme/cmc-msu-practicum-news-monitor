@@ -20,8 +20,17 @@ from lib.config.loader import load_config
 from lib.ml.fingerprints import comment_content_hash
 
 from database import (
-    PREDICTIONS_JOIN,
-    PREDICTIONS_SELECT,
+    ANALYTICS,
+    COUNT_COMMENTS,
+    COUNT_LABELS,
+    COUNT_PREDICTIONS,
+    DELETE_COMMENT,
+    GET_COMMENT,
+    HEALTH_CHECK,
+    LIST_COMMENTS,
+    LIST_LABELS,
+    LIST_PREDICTIONS,
+    SELECT_COMMENT_CONTENT_HASH,
     UPSERT_COMMENT,
     UPSERT_LABEL,
     UPSERT_PREDICTION,
@@ -101,24 +110,18 @@ def average_score(counts: dict) -> dict:
     }
 
 
-def comment_filters(query, from_date, to_date):
+def comment_parameters(query, from_date, to_date):
     if from_date is not None and to_date is not None and from_date >= to_date:
         raise HTTPException(422, "from_date must be earlier than to_date")
-    clauses, parameters = [], []
+    search = None
     if query:
         words = re.findall(r"[^\W_]+", query)
-        if words:
-            clauses.append("c.rowid IN (SELECT rowid FROM comment_search WHERE comment_search MATCH ?)")
-            parameters.append(" AND ".join(f'"{word}"' for word in words))
-        else:
-            clauses.append("0")
-    if from_date is not None:
-        clauses.append("c.published_at >= ?")
-        parameters.append(from_date.isoformat())
-    if to_date is not None:
-        clauses.append("c.published_at < ?")
-        parameters.append(to_date.isoformat())
-    return "".join(" AND " + clause for clause in clauses), parameters
+        search = " AND ".join(f'"{word}"' for word in words) if words else ""
+    return {
+        "search": search,
+        "from_date": from_date.isoformat() if from_date is not None else None,
+        "to_date": to_date.isoformat() if to_date is not None else None,
+    }
 
 
 def check_content(
@@ -128,8 +131,8 @@ def check_content(
         if item.content_hash is None:
             continue
         row = connection.execute(
-            "SELECT content_hash FROM comments WHERE entity = ? AND id = ?",
-            (entity, item.comment_id),
+            SELECT_COMMENT_CONTENT_HASH,
+            {"entity": entity, "comment_id": item.comment_id},
         ).fetchone()
         if row is None or row["content_hash"] != item.content_hash:
             raise HTTPException(409, f"Comment {item.comment_id} was changed or deleted")
@@ -185,7 +188,7 @@ def create_app(settings: Settings) -> FastAPI:
     @service.get("/health", include_in_schema=False)
     def health():
         with database.connect() as connection:
-            connection.execute("SELECT 1 FROM comments LIMIT 1").fetchone()
+            connection.execute(HEALTH_CHECK).fetchone()
         return {"status": "ok", "service": "storage"}
 
     @service.post("/comments/batch")
@@ -204,17 +207,12 @@ def create_app(settings: Settings) -> FastAPI:
         from_date: Optional[date] = None,
         to_date: Optional[date] = None,
     ):
-        from_sql = "FROM comments c WHERE c.entity = ?"
-        parameters = [entity]
-        filters, filter_parameters = comment_filters(query, from_date, to_date)
-        from_sql += filters
-        parameters.extend(filter_parameters)
+        parameters = {"entity": entity, **comment_parameters(query, from_date, to_date)}
         with database.connect() as connection:
             connection.execute("BEGIN")
-            total = connection.execute("SELECT COUNT(*) " + from_sql, parameters).fetchone()[0]
+            total = connection.execute(COUNT_COMMENTS, parameters).fetchone()[0]
             rows = connection.execute(
-                "SELECT c.* " + from_sql + " ORDER BY c.published_at DESC, c.id LIMIT ? OFFSET ?",
-                (*parameters, limit, offset),
+                LIST_COMMENTS, {**parameters, "limit": limit, "offset": offset}
             ).fetchall()
         return {"items": [dict(row) for row in rows], "total": total}
 
@@ -222,7 +220,7 @@ def create_app(settings: Settings) -> FastAPI:
     def get_comment(comment_id: Identifier, entity: Identifier):
         with database.connect() as connection:
             row = connection.execute(
-                "SELECT * FROM comments WHERE entity = ? AND id = ?", (entity, comment_id)
+                GET_COMMENT, {"entity": entity, "comment_id": comment_id}
             ).fetchone()
         if row is None:
             raise HTTPException(404, "Comment not found")
@@ -240,7 +238,9 @@ def create_app(settings: Settings) -> FastAPI:
     @service.delete("/comments/{comment_id}")
     def delete_comment(comment_id: Identifier, entity: Identifier):
         with database.connect(write=True) as connection:
-            cursor = connection.execute("DELETE FROM comments WHERE entity = ? AND id = ?", (entity, comment_id))
+            cursor = connection.execute(
+                DELETE_COMMENT, {"entity": entity, "comment_id": comment_id}
+            )
             if not cursor.rowcount:
                 raise HTTPException(404, "Comment not found")
         return {"deleted": True}
@@ -273,17 +273,16 @@ def create_app(settings: Settings) -> FastAPI:
         from_date: Optional[date] = None,
         to_date: Optional[date] = None,
     ):
-        from_sql = PREDICTIONS_JOIN + " WHERE p.entity = ? AND p.model_id = ?"
-        parameters = [entity, model_id]
-        filters, filter_parameters = comment_filters(query, from_date, to_date)
-        from_sql += filters
-        parameters.extend(filter_parameters)
+        parameters = {
+            "entity": entity,
+            "model_id": model_id,
+            **comment_parameters(query, from_date, to_date),
+        }
         with database.connect() as connection:
             connection.execute("BEGIN")
-            total = connection.execute("SELECT COUNT(*) " + from_sql, parameters).fetchone()[0]
+            total = connection.execute(COUNT_PREDICTIONS, parameters).fetchone()[0]
             rows = connection.execute(
-                PREDICTIONS_SELECT + from_sql + " ORDER BY c.published_at DESC, c.id LIMIT ? OFFSET ?",
-                (*parameters, limit, offset),
+                LIST_PREDICTIONS, {**parameters, "limit": limit, "offset": offset}
             ).fetchall()
         return {"items": [parse_prediction(row) for row in rows], "total": total}
 
@@ -294,18 +293,12 @@ def create_app(settings: Settings) -> FastAPI:
         bucket: Literal["day", "week"] = "week",
     ):
         """Count model-assessed mentions; unscored comments have unknown relevance."""
-        period = "date(c.published_at)" if bucket == "day" else "date(c.published_at, '-6 days', 'weekday 1')"
         summary = empty_counts()
         periods = {}
         sources = {}
         with database.connect() as connection:
             rows = connection.execute(
-                f"SELECT c.id, c.text, c.story_id, c.parent_id, c.parent_text, c.story_title, c.source, {period} AS date,"
-                " p.comment_id, p.relevant, p.score"
-                " FROM comments c LEFT JOIN predictions p"
-                " ON p.entity = c.entity AND p.comment_id = c.id AND p.model_id = ?"
-                " WHERE c.entity = ?",
-                (model_id, entity),
+                ANALYTICS, {"entity": entity, "model_id": model_id, "bucket": bucket}
             )
             for row in rows:
                 scored = row["comment_id"] is not None
@@ -359,17 +352,12 @@ def create_app(settings: Settings) -> FastAPI:
         limit: int = Query(default=100, ge=1, le=5000),
         offset: int = Query(default=0, ge=0),
     ):
-        where_sql = " WHERE l.entity = ? AND l.teacher = ?"
+        parameters = {"entity": entity, "teacher": teacher}
         with database.connect() as connection:
             connection.execute("BEGIN")
-            total = connection.execute(
-                "SELECT COUNT(*) FROM labels l" + where_sql, (entity, teacher)
-            ).fetchone()[0]
+            total = connection.execute(COUNT_LABELS, parameters).fetchone()[0]
             rows = connection.execute(
-                "SELECT l.*, c.content_hash FROM labels l"
-                " JOIN comments c ON c.entity = l.entity AND c.id = l.comment_id"
-                + where_sql + " ORDER BY l.comment_id LIMIT ? OFFSET ?",
-                (entity, teacher, limit, offset),
+                LIST_LABELS, {**parameters, "limit": limit, "offset": offset}
             ).fetchall()
         items = [dict(row) for row in rows]
         for item in items:
