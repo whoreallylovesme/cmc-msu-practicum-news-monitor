@@ -68,6 +68,8 @@ jobs:
           container=$(docker compose ps -q ml)
           docker cp ut "$container:/app/ut"
           docker cp runtime/storage "$container:/app/runtime/storage"
+          docker cp runtime/collector "$container:/app/runtime/collector"
+          docker cp runtime/prompts "$container:/app/runtime/prompts"
           docker cp runtime/web_master "$container:/app/runtime/web_master"
           docker cp runtime/visualization "$container:/app/runtime/visualization"
           docker cp runtime/teacher "$container:/app/runtime/teacher"
