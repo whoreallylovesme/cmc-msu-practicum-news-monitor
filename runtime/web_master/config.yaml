@@ -7,7 +7,7 @@ teacher_url: http://teacher:8000
 timeouts:
   default: 8
   collector: 120
-  ml: 180
+  ml: 3600
   teacher: 3600
 local_accounts:
   admin:
