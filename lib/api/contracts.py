@@ -34,8 +34,7 @@ class PipelineConfig(BaseModel):
 class ProjectConfig(BaseModel):
     monitoring: MonitoringConfig
     pipeline: PipelineConfig = Field(default_factory=PipelineConfig)
-    offline_demo: bool
-    path_to_offline_demo_data: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    snapshot_path: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class Comment(BaseModel):

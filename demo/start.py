@@ -11,20 +11,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from demo.support import load_demo_config
-from lib.cli.helpers import configure_logging
+from lib.cli.helpers import configure_logging, load_cli_config
 
 
 LOGGER = logging.getLogger(__name__)
-PROJECT_PREFIX = "hn-monitor-demo"
+PROJECT = "hn-monitor-demo-kubernetes"
 
 
 def main():
-    config_path, settings = load_demo_config(ROOT / "demo/1k.yaml")
-    dataset = settings.get("dataset", "1k")
-    with_teacher = settings.get("with_teacher", True)
-    project = f"{PROJECT_PREFIX}-{dataset}"
-    environment = {**os.environ, "MONITOR_DATASET_PATH": f"demo/data/hn_{dataset}.json"}
+    config_path, settings = load_cli_config(ROOT / "demo/kubernetes.yaml")
+    with_teacher = settings.get("with_teacher", False)
+    project = PROJECT
+    environment = dict(os.environ)
     for name, default in (("api", 8081), ("ui", 8080), ("teacher", 8082)):
         port = int(settings.get("ports", {}).get(name, default))
         if not 1 <= port <= 65535:
@@ -45,6 +43,7 @@ def main():
         for name in ("MONITOR_ADMIN_USER", "MONITOR_ADMIN_PASSWORD", "MONITOR_VIEWER_USER", "MONITOR_VIEWER_PASSWORD"):
             environment[name] = services["web_master"]["environment"][name]
         environment["MONITOR_E2E_URL"] = f"http://127.0.0.1:{api_port}"
+        environment["MONITOR_E2E_UI_URL"] = f"http://127.0.0.1:{ui_port}"
         subprocess.run([*compose, "up", "--build", "--wait"], cwd=ROOT, env=environment, check=True)
         LOGGER.info("UI: http://127.0.0.1:%s/", ui_port)
         LOGGER.info("Swagger API: http://127.0.0.1:%s/gateway-docs", ui_port)

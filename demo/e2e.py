@@ -14,23 +14,22 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from lib.api.client import all_items, assert_status, call, monitoring_options, train_model, wait_job, wait_ready
-from demo.support import load_demo_config
-from lib.cli.helpers import configure_logging, write_json
+from lib.cli.helpers import configure_logging, load_cli_config, write_json
+from lib.config.loader import load_project_config
 from lib.ml.fingerprints import label_context_fingerprint as context_fingerprint
 from lib.ml.sentiment import SCORE_MAX, SCORE_MIN
 
 
-DATASETS = {"1k": 1000, "10k": 10000}
 LOGGER = logging.getLogger(__name__)
 
 
-def validate_dataset(document, expected_items):
+def validate_dataset(document):
     assert isinstance(document, list), "The demo dataset must contain a list of Hacker News stories"
     assert all(
         isinstance(story, dict) and isinstance(story.get("comments"), list) for story in document
     ), "Every demo story must contain a comments list"
     rows = [row for story in document for row in story["comments"]]
-    assert len(rows) == expected_items, f"Expected {expected_items} labelled comments, found {len(rows)}"
+    assert rows, "The demo dataset must not be empty"
     ids = set()
     entities = set()
     sources = Counter()
@@ -54,9 +53,11 @@ def validate_dataset(document, expected_items):
     return {"items": rows, "entity": entities.pop(), "sources": dict(sources), "classes": dict(classes)}
 
 
-def load_dataset(name):
-    path = ROOT / f"demo/data/hn_{name}.json"
-    return validate_dataset(json.loads(path.read_text(encoding="utf-8")), DATASETS[name])
+def load_dataset():
+    path = Path(load_project_config()["snapshot_path"])
+    result = validate_dataset(json.loads(path.read_text(encoding="utf-8")))
+    result["name"] = path.stem
+    return result
 
 
 def validate_prediction(prediction, comment_id, scale):
@@ -80,18 +81,19 @@ def validate_prediction(prediction, comment_id, scale):
 
 
 def main(argv=None):
-    _, config = load_demo_config(ROOT / "demo/1k.yaml", argv)
-    args = SimpleNamespace(**config["check"], dataset=config["dataset"])
+    _, config = load_cli_config(ROOT / "demo/kubernetes.yaml", argv)
+    args = SimpleNamespace(**config["check"])
     args.url = os.environ.get("MONITOR_E2E_URL", args.url)
+    args.ui_url = os.environ.get("MONITOR_E2E_UI_URL", args.ui_url)
     os.environ.setdefault("MONITOR_HTTP_TIMEOUT", str(args.timeout))
     if args.pages < 1 or not 1 <= args.batch_size <= 100:
         raise ValueError("Use at least one page and a batch size between 1 and 100")
-    if args.source != "hn_snapshot" or args.teacher != "dataset":
-        raise ValueError("The prepared demo requires source hn_snapshot and teacher dataset")
-    expected_items = DATASETS[args.dataset]
-    dataset = load_dataset(args.dataset)
+    dataset = load_dataset()
+    expected_items = len(dataset["items"])
     wait_ready(args.url, args.timeout)
-    entity, source, teacher = monitoring_options(args.url, entity=args.entity, source=args.source, teacher=args.teacher)
+    entity, source, teacher = monitoring_options(
+        args.url, entity=args.entity, source="hn_snapshot", teacher="dataset",
+    )
     assert entity.strip().casefold() == dataset["entity"].casefold(), "Configured entity does not match dataset labels"
     config = call(args.url, "/api/config")
     if args.training_limit is None:
@@ -100,7 +102,7 @@ def main(argv=None):
         raise ValueError(f"The complete dataset demo needs check.training_limit between {expected_items} and 10000")
     scale = config.get("score_scale", {"min": SCORE_MIN, "max": SCORE_MAX})
     assert scale == {"min": SCORE_MIN, "max": SCORE_MAX}, "The public score scale must be 0–1"
-    batch_request = {"entity": entity, "source": source, "limit": args.batch_size}
+    batch_request = {"entity": entity, "limit": args.batch_size}
     assert_status(args.url, 401, "/api/config", role=None)
     assert_status(args.url, 403, "/api/import", body=batch_request, role="viewer")
     cursor = None
@@ -172,6 +174,11 @@ def main(argv=None):
     assert (
         "<table" in report and "Настроение обсуждений" in report and "{{" not in report
     ), "The rendered HTML report is incomplete"
+    outer_report = call(args.ui_url, "/api/report", query=params, role="viewer", raw=True)
+    assert outer_report == report, "Visualization did not forward the report correctly"
+    assert_status(args.ui_url, 401, "/api/report", query=params, role=None, raw=True)
+    outer_config = call(args.ui_url, "/api/config", role="viewer")
+    assert outer_config["monitoring"]["query"] == entity
     nonce = uuid4().hex
     novel = {"id": "demo-new-" + nonce, "story_id": "demo-story-" + nonce,
              "text": f"{entity} explains useful examples, and I check the answers myself. New input {nonce}."}
@@ -197,7 +204,7 @@ def main(argv=None):
                     "scored": scored["stored"], "mentions": analytics["summary"]["mentions"],
                     "timeline_periods": len(periods), "evidence": len(evidence),
                     "new_text_score": prediction["items"][0]["score"], "incremental": "skipped"})
-    proof = {"status": "passed", "dataset": args.dataset, "entity": entity, "source": "hn_snapshot", "label_source": "dataset",
+    proof = {"status": "passed", "dataset": dataset["name"], "entity": entity, "source": "hn_snapshot", "label_source": "dataset",
              "dataset_rows": len(expected), "label_sources": dataset["sources"], "labels": dataset["classes"],
              "reference_kind": "prelabelled silver dataset; not independent human gold",
              "imported": received, "import_batches": batches, "unique_stored_ids": len(set(ids)),

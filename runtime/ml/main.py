@@ -20,7 +20,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from lib.api.teacher import input_hash as service_input_hash
 from lib.config.loader import load_config, load_monitoring, load_project_config
 from lib.cli.helpers import configure_logging
-from lib.ml.supervision import load_auxiliary
 
 import student
 import training_data as selection
@@ -231,7 +230,7 @@ def labels_for(session, job_id, teacher, entity, items, snapshot, service=None):
 
 def teacher_snapshot(teacher, entity):
     if teacher == "dataset":
-        return load_dataset_snapshot(load_project_config()["path_to_offline_demo_data"], entity,
+        return load_dataset_snapshot(load_project_config()["snapshot_path"], entity,
                                      aliases=entity_aliases(entity))
     return None
 
@@ -269,12 +268,6 @@ def train_job(job_id):
         prior = REGISTRY.load(model_id, base_version) if mode == "incremental" else None
         if prior is not None and "training_history" not in prior:
             raise ValueError("This revision predates incremental history. Train once in from_scratch mode.")
-        auxiliary, auxiliary_targets, auxiliary_metadata = load_auxiliary(
-            CONFIG, mode=mode, version=version, seed=CONFIG["student_encoder"].get("seed", 42),
-        )
-        if prior is not None and prior.get("auxiliary_supervision", {}).get("sha256") != auxiliary_metadata.get("sha256"):
-            raise ValueError("Auxiliary supervision changed; train from scratch")
-
         with requests.Session() as session:
             service = TeacherService(CONFIG, session) if teacher == "service" else None
             snapshot = teacher_snapshot(teacher, entity)
@@ -306,13 +299,12 @@ def train_job(job_id):
 
         job_progress(job_id, stage="fitting", **plan["counts"])
         artifact, optimization = student.fit(
-            train + auxiliary, targets[:len(train)] + auxiliary_targets, kind, {
+            train, targets[:len(train)], kind, {
                 **CONFIG, "entity": entity,
                 "aliases": entity_aliases(entity),
             }, prior=prior,
         )
         artifact["training_history"] = plan["history"]
-        artifact["auxiliary_supervision"] = auxiliary_metadata
         report = student.evaluate(
             artifact, holdout, targets[len(train):],
         )
@@ -321,8 +313,7 @@ def train_job(job_id):
             "mode": mode,
             "base_version": base_version if prior is not None else None,
             "training_items": len(train),
-            "auxiliary_training_items": len(auxiliary),
-            "total_training_examples": len(train) + len(auxiliary),
+            "total_training_examples": len(train),
             "training_threads": len({item["story_id"] for item in train}),
             "holdout": report,
             "optimization": optimization,

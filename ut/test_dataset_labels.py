@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,3 +92,13 @@ class PreparedLabelsTests(unittest.TestCase):
         self.load(self.row)
         with self.assertRaisesRegex(ValueError, "not 'Another entity'"):
             load_dataset_snapshot(self.path, "Another entity")
+
+    def test_service_uses_the_current_project_snapshot_path(self):
+        with patch.dict("os.environ", {"MONITOR_DATA_DIR": str(Path(self.temporary.name) / "service")}):
+            import main
+        expected = {"kind": "dataset"}
+        with patch.object(main, "load_project_config", return_value={"snapshot_path": "snapshot.json"}), \
+                patch.object(main, "entity_aliases", return_value=["K8s"]), \
+                patch.object(main, "load_dataset_snapshot", return_value=expected) as load:
+            self.assertIs(main.teacher_snapshot("dataset", "Kubernetes"), expected)
+        load.assert_called_once_with("snapshot.json", "Kubernetes", aliases=["K8s"])

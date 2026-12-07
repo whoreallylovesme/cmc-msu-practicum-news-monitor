@@ -21,7 +21,6 @@ class CoarseMetricTests(unittest.TestCase):
         report = student.coarse_fidelity(expected, actual)
         self.assertEqual(report["class_agreement"], 1)
         self.assertAlmostEqual(report["kl_divergence"], 0)
-        self.assertEqual(student.fidelity(expected, actual)["class_agreement"], 0)
 
     def test_binary_relevance_precedes_conditional_polarity(self):
         values = np.asarray([[0.3, 0.2, 0.1, 0.4], [0.1, 0.1, 0.2, 0.6]])
@@ -37,7 +36,7 @@ class CoarseMetricTests(unittest.TestCase):
         self.assertIsNone(report["class_macro_f1"])
 
     def test_evaluation_uses_coarse_teacher_agreement(self):
-        artifact = {"probability_model": "coarse-factorized", "decision_rule": "marginal-relevance-p-f-below-half-v1"}
+        artifact = {"decision_rule": "marginal-relevance-p-f-below-half-v1"}
         actual = np.asarray([[1, 0, 0, 0, 0, 0]])
         with patch.object(student, "predict", return_value=actual):
             report = student.evaluate(artifact, [{"id": "1", "story_id": "s", "human_label": 1}],

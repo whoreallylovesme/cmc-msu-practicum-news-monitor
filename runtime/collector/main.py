@@ -31,7 +31,7 @@ LOGGER = logging.getLogger(__name__)
 class BatchRequest(BaseModel):
     entity: str = Field(min_length=1, max_length=100)
     aliases: List[str] = Field(default_factory=list, max_length=10)
-    source: ProviderName = "hn_snapshot"
+    source: Optional[ProviderName] = None
     cursor: Optional[str] = Field(default=None, max_length=512)
     limit: int = Field(default=50, ge=1, le=200)
 
@@ -96,7 +96,7 @@ def register_provider(provider: NewsProvider):
 
 
 register_provider(ArchiveSource(
-    Path(PROJECT["path_to_offline_demo_data"]),
+    Path(PROJECT["snapshot_path"]),
     name="hn_snapshot", description="Saved Hacker News discussions for offline replay",
     chronological=True,
 ))
@@ -114,7 +114,7 @@ def health():
 def list_sources():
     return {"items": [
         {"id": provider.name, "description": provider.description} for provider in SOURCES.values()
-        if not PROJECT["offline_demo"] or not provider.requires_network
+        if PROJECT["monitoring"]["source"] != "hn_snapshot" or not provider.requires_network
     ]}
 
 
@@ -129,27 +129,28 @@ def recent_loads(limit: int = Query(default=20, ge=1, le=200)):
 @app.post("/batches", response_model=BatchResponse)
 def get_batch(request: BatchRequest):
     start = time.monotonic()
+    source = request.source or PROJECT["monitoring"]["source"]
     entry = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "source": request.source,
+        "source": source,
         "entity": request.entity,
         "limit": request.limit,
         "continued": request.cursor is not None,
     }
     try:
-        provider = SOURCES.get(request.source)
+        provider = SOURCES.get(source)
         if provider is None:
             entry.update(status="error", error="Unknown provider")
             raise HTTPException(422, "Unknown provider. See GET /sources.")
-        if PROJECT["offline_demo"] and provider.requires_network:
-            entry.update(status="error", error="Network source is disabled in offline demo mode")
-            raise HTTPException(409, "Network sources are disabled while offline_demo is enabled")
+        if PROJECT["monitoring"]["source"] == "hn_snapshot" and provider.requires_network:
+            entry.update(status="error", error="Network source is disabled for hn_snapshot")
+            raise HTTPException(409, "Select hacker_news to enable network collection")
         news, next_cursor = provider.batch(
             aliases_for(request.entity, request.aliases), request.cursor, request.limit,
         )
         items = comments_as_dto(news)
         entry.update(status="ok", returned=len(items), has_more=next_cursor is not None)
-        return {"items": items, "next_cursor": next_cursor, "source": request.source}
+        return {"items": items, "next_cursor": next_cursor, "source": source}
     except ValueError as exc:
         LOGGER.warning("Invalid Collector request: %s", exc)
         entry.update(status="error", error=str(exc))

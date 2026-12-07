@@ -15,6 +15,12 @@ DESCRIPTIONS = {
 }
 
 
+def public_path(service, path):
+    if service in {"web_master", "visualization"}:
+        return path
+    return "/services/" + service + path
+
+
 def _rewrite(value, service):
     if isinstance(value, dict):
         return {key: (service + "__" + item if key == "operationId" else _rewrite(item, service))
@@ -29,6 +35,8 @@ def _rewrite(value, service):
             parts[3] = service + "__" + parts[3]
             return "/".join(parts)
         if value.startswith("#/paths/"):
+            if service in {"web_master", "visualization"}:
+                return value
             return "#/paths/~1services~1" + service + value[len("#/paths/"):]
     return value
 
@@ -63,5 +71,5 @@ def merge_schemas(schemas, unavailable=()):
                     operation["security"] = [{"HTTPBasic": []}]
                     operation.setdefault("operationId", service + "__" + method + "__" + path)
                     operation.pop("servers", None)
-            result["paths"]["/services/" + service + path] = item
+            result["paths"][public_path(service, path)] = item
     return result

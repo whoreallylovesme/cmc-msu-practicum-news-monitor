@@ -114,11 +114,9 @@ class ArchiveSource(NewsProvider):
     def batch(self, terms, cursor, limit):
         scope = cursor_scope(self.name, terms)
         offset = decode_cursor(cursor, scope, ["offset"])["offset"] if cursor else 0
-        patterns = topic_patterns(terms)
         items = [
             (story, comment)
             for story in self.stories
-            if any(pattern.search(story.title) for pattern in patterns)
             for comment in story.comments
         ]
         if self.chronological:

@@ -1,0 +1,15 @@
+operation: all
+entity: Kubernetes
+aliases: [K8s]
+start: "2025-01-01T00:00:00+00:00"
+end: "2025-07-01T00:00:00+00:00"
+story_limit: 30
+minimum_story_comments: 20
+comment_limit: 1200
+selection_version: kubernetes-hn-v1
+request_timeout: 60
+raw_output: .local-data/kubernetes/raw.json
+output: demo/data/kubernetes.json
+label_cache: .local-data/kubernetes/labels.json
+teacher_url: http://127.0.0.1:8105
+label_batch_size: 20

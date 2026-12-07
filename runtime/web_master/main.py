@@ -39,10 +39,7 @@ CREDENTIALS = {
     for role, values in CONFIG["local_accounts"].items()
 }
 PROJECT = load_project_config()
-MONITORING = {
-    **PROJECT["monitoring"],
-    "source": "hn_snapshot" if PROJECT["offline_demo"] else PROJECT["monitoring"]["source"],
-}
+MONITORING = PROJECT["monitoring"]
 SCORE_SCALE = {"min": SCORE_MIN, "max": SCORE_MAX}
 
 app = FastAPI(
@@ -120,7 +117,7 @@ def prediction_key(model: dict) -> str:
 
 class ImportRequest(BaseModel):
     entity: Identifier
-    source: ProviderName = "hn_snapshot"
+    source: Optional[ProviderName] = None
     cursor: Optional[str] = None
     limit: int = Field(default=100, ge=1, le=100)
 
@@ -173,32 +170,23 @@ def service_schema(service: str):
                methods=["GET", "POST", "PUT", "DELETE"],
                include_in_schema=False)
 async def service_request(service: str, path: str, request: Request, current_role: str = Depends(role)):
-    if service not in SCHEMA_SERVICES:
+    if service not in {"collector", "storage", "ml", "teacher"}:
         raise HTTPException(404, "Unknown service")
     if any(part in {".", ".."} for part in path.split("/")):
         raise HTTPException(404, "Unknown service operation")
     read_model = service == "ml" and request.method == "GET"
-    if service != "web_master" and not read_model and current_role != "admin":
+    if not read_model and current_role != "admin":
         raise HTTPException(403, "Administrator access is required for internal service requests")
-    if service == "web_master":
-        if not (path.startswith("api/") or path == "health"):
-            raise HTTPException(404, "Unknown Web Master operation")
-        base_url = "http://web-master"
-    else:
-        base_url = TEACHER_URL if service == "teacher" else UPSTREAMS[service]
+    base_url = TEACHER_URL if service == "teacher" else UPSTREAMS[service]
     headers = {name: request.headers[name] for name in ("authorization", "content-type", "accept")
                if name in request.headers}
     body = await request.body()
     try:
-        options = {"params": list(request.query_params.multi_items()), "headers": headers, "content": body}
-        if service == "web_master":
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base_url) as client:
-                response = await client.request(request.method, "/" + path, **options)
-        else:
-            response = await run_in_threadpool(
-                httpx.request, request.method, base_url + "/" + path, **options,
-                timeout=CONFIG["timeouts"].get(service, CONFIG["timeouts"]["default"]),
-            )
+        response = await run_in_threadpool(
+            httpx.request, request.method, base_url + "/" + path,
+            params=list(request.query_params.multi_items()), headers=headers, content=body,
+            timeout=CONFIG["timeouts"].get(service, CONFIG["timeouts"]["default"]),
+        )
     except httpx.TimeoutException as error:
         LOGGER.exception("Service request timed out for %s", service)
         raise HTTPException(504, f"{service} timed out") from error
@@ -221,10 +209,8 @@ def public_config(current_role: str = Depends(role)):
         sources = []
     return {
         "role": current_role,
-        "entities": [entity_settings(MONITORING["query"])],
         "monitoring": MONITORING,
         "pipeline": PROJECT["pipeline"],
-        "offline_demo": PROJECT["offline_demo"],
         "sources": sources,
         "score_scale": SCORE_SCALE,
     }
@@ -251,11 +237,12 @@ def status():
 def import_batch(request: ImportRequest):
     """Import one batch. Pass next_cursor back as cursor to continue the same collection."""
     settings = entity_settings(request.entity)
+    source = request.source or MONITORING["source"]
     batch = upstream(
         "collector",
         "POST",
         "/batches",
-        data={**request.model_dump(), "aliases": settings.get("aliases", [])},
+        data={**request.model_dump(), "source": source, "aliases": settings.get("aliases", [])},
     )
     items = batch["items"]
     stored = {"stored": 0}
@@ -307,7 +294,6 @@ def comments(
 def score(request: ScoreRequest):
     """Score stored comments with a pinned model version and save the results."""
     model_id = request.model_id
-    entity_settings(request.entity)
     model = versioned_model(model_id, request.entity)
     processed = 0
     stored = 0

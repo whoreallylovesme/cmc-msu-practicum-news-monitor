@@ -92,7 +92,3 @@ def input_hash(entity, item, aliases=()):
     payload = json.dumps(canonical_input(entity, item, aliases), ensure_ascii=False,
                          sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-# The explicit alias keeps client code readable beside other fingerprint types.
-teacher_input_hash = input_hash

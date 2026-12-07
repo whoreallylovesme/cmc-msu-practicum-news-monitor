@@ -4,6 +4,8 @@ on:
   push:
     paths-ignore:
       - '**/*.md'
+  pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: snapshot-demo-${{ github.ref }}
@@ -16,23 +18,18 @@ jobs:
   demo:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        dataset: [1k, 10k]
     env:
-      COMPOSE_PROJECT_NAME: hn-ci-${{ matrix.dataset }}
-      COMPOSE_PROFILES: training
+      COMPOSE_PROJECT_NAME: hn-ci-kubernetes
       COMPOSE_FILE: docker-compose.yml
-      MONITOR_DATASET_PATH: demo/data/hn_${{ matrix.dataset }}.json
-      CI_DATASET: ${{ matrix.dataset }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Установить зависимости запуска
-        run: python -m pip install -r demo/requirements.txt
+        run: |
+          python -m pip install -r demo/requirements.txt
+          python -c 'import demo.e2e, demo.prepare'
       - name: Подготовить временный конфиг проверки контрактов
         run: |
           python - <<'PY'
@@ -58,13 +55,13 @@ jobs:
           (temporary / "compose-ci.yaml").write_text(yaml.safe_dump(override), encoding="utf-8")
           with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as environment:
               environment.write(f"COMPOSE_FILE=docker-compose.yml:{temporary / 'compose-ci.yaml'}\n")
-          demo = yaml.safe_load(Path(f"demo/{os.environ['CI_DATASET']}.yaml").read_text())
+          demo = yaml.safe_load(Path("demo/kubernetes.yaml").read_text())
           demo["check"]["timeout"] = 4800
           (temporary / "demo-ci.yaml").write_text(yaml.safe_dump(demo), encoding="utf-8")
           PY
       - name: Проверить Compose
         run: docker compose config --quiet
-      - name: Собрать и запустить шесть сервисов
+      - name: Собрать и запустить пять сервисов
         run: docker compose up --build --wait
       - name: Проверить CPU PyTorch и модульные тесты
         run: |
@@ -75,14 +72,14 @@ jobs:
           docker cp runtime/visualization "$container:/app/runtime/visualization"
           docker cp runtime/teacher "$container:/app/runtime/teacher"
           docker cp demo/e2e.py "$container:/app/demo/e2e.py"
-          docker cp demo/quality "$container:/app/demo/quality"
+          docker cp demo/prepare.py "$container:/app/demo/prepare.py"
           docker compose exec -T -e HOME=/tmp ml python -m pip install --no-cache-dir -r /app/runtime/web_master/requirements.txt -r /app/runtime/visualization/requirements.txt
           docker compose exec -T ml python -c 'import torch; assert torch.version.cuda is None, "CI requires the official CPU PyTorch build"'
           docker compose exec -T -e HOME=/tmp ml python -m unittest discover -s /app/ut -v
       - name: Проверить весь размеченный снимок через API
         run: |
           set -o pipefail
-          python demo/e2e.py --config "$RUNNER_TEMP/demo-ci.yaml" | tee "$RUNNER_TEMP/e2e-$CI_DATASET.json"
+          python demo/e2e.py --config "$RUNNER_TEMP/demo-ci.yaml" | tee "$RUNNER_TEMP/e2e-kubernetes.json"
       - name: Проверить кэш ученика и отсутствие загрузки GGUF-учителя
         run: |
           docker compose exec -T ml python - <<'PY'
@@ -91,17 +88,6 @@ jobs:
           weights = [path for path in root.rglob("*.safetensors") if path.is_file()]
           assert weights, "The neural student did not cache its required weights"
           assert not list(root.rglob("*.gguf")), "The student unexpectedly downloaded a GGUF teacher"
-          PY
-          docker compose exec -T teacher python - <<'PY'
-          import json
-          from pathlib import Path
-          from urllib.request import urlopen
-          with urlopen("http://127.0.0.1:8000/metadata", timeout=10) as response:
-              metadata = json.load(response)
-          assert metadata["classes"] == list("ABCDEF")
-          assert metadata["model_loaded"] is False, "The prepared-label demo unexpectedly loaded the teacher"
-          files = [path for path in Path("/models").rglob("*") if path.is_file()]
-          assert not files, f"The prepared-label demo unexpectedly created teacher model files: {files}"
           PY
       - name: Показать логи при ошибке
         if: failure() || cancelled()

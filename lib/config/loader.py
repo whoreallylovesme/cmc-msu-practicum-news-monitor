@@ -32,18 +32,14 @@ def load_project_config() -> dict:
     )
     values = load_config(path)
     if os.environ.get("MONITOR_DATASET_PATH"):
-        values["path_to_offline_demo_data"] = os.environ["MONITOR_DATASET_PATH"]
+        values["snapshot_path"] = os.environ["MONITOR_DATASET_PATH"]
     config = ProjectConfig.model_validate(values).model_dump()
-    snapshot = Path(config["path_to_offline_demo_data"])
+    snapshot = Path(config["snapshot_path"])
     if not snapshot.is_absolute():
         snapshot = path.resolve().parent / snapshot
-    config["path_to_offline_demo_data"] = str(snapshot)
+    config["snapshot_path"] = str(snapshot)
     return config
 
 
 def load_monitoring() -> dict:
-    project = load_project_config()
-    monitoring = project["monitoring"]
-    if project["offline_demo"]:
-        monitoring["source"] = "hn_snapshot"
-    return monitoring
+    return load_project_config()["monitoring"]
