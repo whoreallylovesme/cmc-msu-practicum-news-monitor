@@ -155,7 +155,7 @@ def _split_relevance_head(original, torch):
     return SplitRelevanceHead()
 
 
-def _load(bundle, lora, state=None, dropout=None, *, role="joint"):
+def _load(bundle, lora, state=None, dropout=None):
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
     from peft import LoraConfig, get_peft_model, get_peft_model_state_dict, set_peft_model_state_dict
@@ -165,18 +165,6 @@ def _load(bundle, lora, state=None, dropout=None, *, role="joint"):
     source_config = json.loads((directory / "config.json").read_text())
     model_type = source_config["model_type"]
     source_labels = {int(key): str(value).lower() for key, value in source_config.get("id2label", {}).items()}
-    if role not in {"joint", "relevance", "sentiment"}:
-        raise ValueError("Student role must be joint, relevance or sentiment")
-    if role != "joint":
-        expected = ({0: "entailment", 1: "not_entailment"} if role == "relevance"
-                    else {0: "negative", 1: "neutral", 2: "positive"})
-        reverse = {str(key).lower(): value for key, value in source_config.get("label2id", {}).items()}
-        expected_types = {"modernbert", "deberta-v2"} if role == "relevance" else {"deberta-v2", "roberta"}
-        if (model_type not in expected_types or source_labels != expected
-                or reverse != {label: index for index, label in expected.items()}):
-            raise ValueError(f"Student {role} requires supported pretrained labels and matching label mapping")
-        if bundle.get("split_relevance_head", False):
-            raise ValueError("Cascade roles cannot use split_relevance_head")
     preserve_sentiment = model_type in {"roberta", "deberta-v2"} and source_labels == {
         0: "negative", 1: "neutral", 2: "positive",
     }
@@ -186,7 +174,7 @@ def _load(bundle, lora, state=None, dropout=None, *, role="joint"):
                          "negative/neutral/positive sentiment from RoBERTa or DeBERTa")
     tokenizer = AutoTokenizer.from_pretrained(directory, local_files_only=True, trust_remote_code=False)
     model, loading = AutoModelForSequenceClassification.from_pretrained(
-        directory, num_labels=(len(expected) if role != "joint" else 3 if preserve_sentiment else 4),
+        directory, num_labels=3 if preserve_sentiment else 4,
         local_files_only=True, trust_remote_code=False,
         use_safetensors="model.safetensors" in bundle["files"],
         attn_implementation="eager" if model_type == "deberta-v2" else "sdpa",
@@ -206,13 +194,11 @@ def _load(bundle, lora, state=None, dropout=None, *, role="joint"):
     )
     if (mismatched - classifier or missing - classifier or unexpected - ignored or loading.get("error_msgs")):
         raise ValueError("Student checkpoint may only initialize or resize its output classifier; encoder and head must match")
-    if role != "joint" and (mismatched or missing):
-        raise ValueError(f"Student {role} requires an exact matching pretrained output head and encoder")
     if split_relevance_head and (mismatched & classifier or missing & classifier):
         raise ValueError("Student split_relevance_head requires a matching pretrained three-class sentiment output")
     if mismatched:
         LOGGER.info("Initialized four-class output classifier from a checkpoint with a different label count")
-    if preserve_sentiment and role == "joint":
+    if preserve_sentiment:
         original = model.classifier.out_proj if model_type == "roberta" else model.classifier
         if split_relevance_head:
             expanded = _split_relevance_head(original, torch)

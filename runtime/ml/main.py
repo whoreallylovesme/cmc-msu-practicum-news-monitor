@@ -237,25 +237,14 @@ def artifact_metadata(artifact, optimization=None):
     metadata = {key: artifact.get(key) for key in (
         "kind", "format_version", "input_format", "probability_model", "decision_rule", "score_statistic",
     )}
-    metadata.update(source="artifact", architecture=artifact.get("architecture", "joint"))
-    if metadata["architecture"] == "cascade":
-        metadata["roles"] = {}
-        for name, role in artifact["roles"].items():
-            training = optimization.get("roles", {}).get(name, role.get("optimization", {}))
-            metadata["roles"][name] = {
-                "role": role["role"],
-                "kind": role["kind"],
-                "format_version": role["format_version"],
-                "input_format": role["input_format"],
-                "labels": list(role["labels"]),
-                "training_method": training.get("training_method"),
-                "encoder": encoder_metadata(role["encoder"]),
-            }
-    else:
-        metadata["encoder"] = encoder_metadata(artifact["encoder"])
-        metadata["training_method"] = optimization.get(
-            "training_method", artifact.get("training", {}).get("training_method"),
-        )
+    architecture = artifact.get("architecture", "joint")
+    if architecture != "joint":
+        raise ValueError("Only joint Student artifacts are supported")
+    metadata.update(source="artifact", architecture="joint")
+    metadata["encoder"] = encoder_metadata(artifact["encoder"])
+    metadata["training_method"] = optimization.get(
+        "training_method", artifact.get("training", {}).get("training_method"),
+    )
     return metadata
 
 
@@ -263,39 +252,19 @@ def configured_metadata(config):
     """Untrained models expose configuration, never pretend it is a trained revision."""
     import neural
 
-    architecture = config.get("architecture", "joint")
-    if architecture == "cascade":
-        import cascade as backend
-
-        roles = {}
-        for name, labels in backend.LABELS.items():
-            settings = config["student_" + name]
-            roles[name] = {
-                "role": name, "kind": "encoder",
-                "format_version": backend.FORMAT_VERSION, "input_format": backend.INPUT_FORMAT,
-                "labels": labels,
-                "encoder": {
-                    **settings,
-                    "training_mode": settings.get("training_mode", "lora" if name == "relevance" else "full"),
-                    "input_order": settings.get("input_order", "document_target"),
-                },
-            }
-        artifact = {"roles": roles}
-    else:
-        if architecture != "joint":
-            raise ValueError("Student architecture must be joint or cascade")
-        backend = neural
-
-        settings = config["student_encoder"]
-        artifact = {"encoder": {
+    if config.get("architecture", "joint") != "joint":
+        raise ValueError("Only the joint Student is supported")
+    settings = config["student_encoder"]
+    artifact = {
+        "architecture": "joint",
+        "encoder": {
             **settings, "training_mode": settings.get("training_mode", "lora"),
             "input_order": settings.get("input_order", "target_document"),
-        }}
-    artifact.update(
-        architecture=architecture, kind="encoder", format_version=backend.FORMAT_VERSION,
-        input_format=backend.INPUT_FORMAT, probability_model=neural.PROBABILITY_MODEL,
-        score_statistic=config.get("score_statistic", "mean"),
-    )
+        },
+        "kind": "encoder", "format_version": neural.FORMAT_VERSION,
+        "input_format": neural.INPUT_FORMAT, "probability_model": neural.PROBABILITY_MODEL,
+        "score_statistic": config.get("score_statistic", "mean"),
+    }
     metadata = artifact_metadata(artifact)
     metadata["source"] = "configuration"
     return metadata
@@ -586,7 +555,7 @@ def create_model(payload: CreateModel):
         "id": uuid4().hex,
         "entity": entity,
         "kind": "encoder",
-        "architecture": CONFIG.get("architecture", "joint"),
+        "architecture": "joint",
         "metadata": configured_metadata(CONFIG),
         "status": "new",
         "version": None,

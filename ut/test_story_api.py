@@ -40,6 +40,11 @@ class ModelApiTests(unittest.TestCase):
         self.assertEqual(load.call_args_list, [call("m1", 7), call("m1", 7)])
         self.assertIs(predict_comment.call_args.args[0], artifact)
         self.assertIs(predict_story.call_args.args[0], artifact)
+    def test_cascade_configuration_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "joint"):
+            ml.configured_metadata({
+                "architecture": "cascade", "student_relevance": {}, "student_sentiment": {},
+            })
 
 
 if __name__ == "__main__":

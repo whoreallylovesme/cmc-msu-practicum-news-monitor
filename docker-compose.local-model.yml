@@ -1,9 +1,0 @@
-services:
-  teacher:
-    volumes:
-      - type: bind
-        source: ${MODEL_LOCAL_PATH:?Set MODEL_LOCAL_PATH to a local GGUF file}
-        target: /local-model/teacher.gguf
-        read_only: true
-        bind:
-          create_host_path: false
