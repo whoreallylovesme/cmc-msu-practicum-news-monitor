@@ -1,7 +1,6 @@
 # Storage
 
-SQLite + FTS5. Хранит исходные комментарии, Teacher-метки и предсказания Student.
-SQL находится в `runtime/storage/sql/`.
+Хранит исходные комментарии, Teacher-метки и предсказания ученике
 
 ## Таблицы
 
@@ -15,7 +14,7 @@ SQL находится в `runtime/storage/sql/`.
 `comments` имеет PK `(entity, id)`. `predictions` — PK
 `(entity, model_id, comment_id)`, `labels` — PK `(entity, teacher, comment_id)`.
 Изменение `content_hash` удаляет устаревшие labels/predictions. Удаление comment
-каскадно удаляет связанные строки. Upsert предотвращает дубли при повторном импорте.
+каскадно удаляет связанные строки. Upsert предотвращает дубли при повторном импорте
 
 ## Примеры строк
 
@@ -40,8 +39,4 @@ Kubernetes | dataset-e6304e68… | 44014477 | input_hash=5ae90236a3328656…
 ```
 
 Вероятности хранятся JSON-списком из шести чисел A–F. Score есть только у
-релевантного комментария; для off-topic он `NULL`.
-
-Основные API: `POST /comments/batch`, `PUT /comments/{id}`, `DELETE /comments/{id}`,
-`GET /comments`, `POST /predictions/batch`, `GET /predictions`,
-`POST /labels/batch`, `GET /labels`, `GET /analytics`, `GET /health`.
+релевантного комментария; для off-topic он `NULL`
