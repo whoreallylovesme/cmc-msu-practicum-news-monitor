@@ -1,33 +1,77 @@
 # Мониторинг обсуждений Kubernetes на Hacker News
 
-Система собирает обсуждения, определяет релевантность и тональность относительно
-сущности, показывает динамику, исходные комментарии и HTML-отчёт.
-Отбор live story выполняет ML-модель, а не regex или поиск ключевых слов.
+Система собирает HN-обсуждения, определяет их релевантность Kubernetes и
+тональность комментариев, показывает динамику, исходные тексты и HTML-отчёт.
+Live story отбирает ML-модель, а не regex или поиск ключевых слов.
 
-## Архитектура
+## Состав системы
 
-| Сервис | Ответственность |
-|---|---|
-| Collector | Live story-кандидаты, загрузка выбранных тредов, курсоры и журнал |
-| Storage | SQLite, CRUD, FTS5, метки, предсказания и аналитика |
-| ML | Обучение Student, версии артефактов, валидация и inference |
-| Web Master | Авторизация, gateway и пользовательские сценарии |
-| Visualization | Plotly Dash, интерактивный GUI и общий Swagger |
-| Teacher, опционально | Генерация новых silver-меток через GGUF/llama.cpp |
+| Сервис | Чем запускается | Ответственность |
+|---|---|---|
+| Collector | FastAPI | Широкие HN-кандидаты, выбранные треды, replay, курсоры |
+| Storage | FastAPI + SQLite/FTS5 | CRUD, метки, предсказания, поиск и аналитика |
+| ML | PyTorch + Transformers + FastAPI | Обучение Student, версии, story/comment inference |
+| Web Master | FastAPI + HTTPX | Авторизация, gateway и пользовательские сценарии |
+| Visualization | Plotly Dash | Графики, комментарии, поиск, Swagger и HTML-отчёт |
+| Teacher, опционально | llama.cpp + FastAPI | Генерация новых silver-меток |
 
-Первые пять сервисов обязательны. Teacher подключается отдельным профилем
-`training`; для применения обученного Student он не нужен.
-Каждый сервис имеет собственные конфиг, Dockerfile и API.
+Первые пять сервисов обязательны и запускаются Docker Compose. Teacher нужен
+только для получения новых меток; для применения готового Student он не нужен.
+
+## Один Student
+
+Используется **один joint Student**, а не каскад и не две независимые модели:
+
+- backbone: `cardiffnlp/twitter-roberta-base-sentiment-latest`, закреплённый
+  commit и SHA-256 в `runtime/ml/config.yaml`;
+- три предобученных sentiment-logit: negative, neutral, positive;
+- четвёртый relevance-logit добавляется к ним с нулевой инициализацией;
+- по умолчанию весь encoder и classifier дообучаются совместно
+  (`training_mode: full`), а artifact сохраняет веса и конфигурацию в SQLite;
+- один `model_id/version` используется и для story, и для комментариев.
+
+Story получает заголовок и HN self-text и возвращает только relevance. Комментарий
+получает текст, родителя и заголовок треда и возвращает relevance и тональность.
+Для релевантного комментария вычисляется score в диапазоне 0–1; off-topic score
+не получает. Внешние статьи по URL не скачиваются.
+
+Teacher-разметка A–F сворачивается в рабочие классы:
+`A+B = negative`, `C = neutral`, `D+E = positive`, `F = off-topic`.
+Релевантность определяется классификатором по `P(F) < 0.5`, не по наличию слова
+Kubernetes или alias в тексте. **Все метрики качества — согласие с Teacher silver,
+а не человеческая accuracy.**
+
+## Teacher
+
+Поставляемая конфигурация Teacher — `Qwen/Qwen3-4B-Instruct-2507` в GGUF Q8_0,
+запущенная через **llama.cpp b12192**. Веса около 4,28 ГБ скачиваются только при
+первом запросе разметки, а не при обычном запуске приложения.
+
+- Комментарий: короткое `EVIDENCE`, затем grammar-constrained выбор A–F.
+- Story: прямой constrained выбор `C` (relevant) или `F` (off-topic).
+- Промпты: `runtime/prompts/target_sentiment_evidence.txt` и
+  `runtime/prompts/story_relevance.txt`.
+- Модель, revision и параметры llama.cpp задаются в
+  `runtime/teacher/config.yaml`; в Python-коде название модели не зашито.
+
+`pipeline.teacher: dataset` использует готовые silver-метки из снимка и не вызывает
+Teacher. `teacher: service` обращается к отдельному Teacher API для новой разметки.
 
 ## Запуск на Mac
 
-Нужен Docker с Compose. Команды из корня проекта:
+Нужны Docker с Compose и Python 3. Docker на macOS использует **CPU, а не MPS**.
+Полное обучение большой модели лучше выполнять на GPU-сервере; на Mac предназначены
+обычный serving и tiny-тесты.
 
 ```sh
 cp -n .env.example .env
-mkdir -p .local-data/data
+mkdir -p .local-data/data models
 docker compose up --build --wait
 ```
+
+Используется только `docker-compose.yml`; overlay-файлы не нужны. Команда поднимает
+сервисы, **но не импортирует данные, не обучает Student и не скачивает его веса**.
+Веса RoBERTa около 0,50 ГБ скачиваются при первом обучении или загрузке artifact.
 
 | Интерфейс | Адрес |
 |---|---|
@@ -38,126 +82,93 @@ docker compose up --build --wait
 Локальные учётные записи: `admin / admin-demo`, `viewer / viewer-demo`.
 Пароли и порты меняются в `.env`.
 
-Запуск поднимает приложение, **но не импортирует данные и не обучает модель**.
-Данные и обученные модели сохраняются в Docker volumes. На чистой установке
-дашборд пуст, пока администратор не подготовит Student и не запустит сбор.
-Перезапуск существующих томов не требует повторного обучения.
+Остановка с сохранением данных и моделей:
 
 ```sh
 docker compose down
 ```
 
-Эта команда сохраняет данные и модели; не добавляйте `-v`, если они нужны.
+Не добавляйте `-v`, если Docker volumes с комментариями и моделями нужны.
 
-### Подготовка Student и живой показ
+### Данные и первое обучение
 
-Для первого обучения нужны комментарии с метками и story-выборка. Большие снимки
-не входят в Git: положите собственные данные по путям `snapshot_path` и
-`story_snapshot_path` из `config.yaml`. Каталог `.local-data/data` подключён
-к Collector и ML только для чтения. Сохранённый снимок регистрирует источник
-`hn_snapshot`; без файла доступен только live-источник `hacker_news`.
-
-Через Swagger, под администратором:
-
-1. Импортируйте подготовленные комментарии: `POST /api/import` с
-   `{"source":"hn_snapshot","limit":100}`; продолжайте с `next_cursor`.
-2. Создайте Student: `POST /services/ml/models` с `{"entity":"Kubernetes"}`.
-3. Обучите его: `POST /services/ml/models/{id}/train` с
-   `{"teacher":"dataset","mode":"from_scratch","limit":1200}`.
-   Дождитесь `status: succeeded` у `GET /services/ml/jobs/{job_id}`.
-4. Начните **живой сбор**: `POST /api/import` с
-   `{"source":"hacker_news","model_id":"<id>","limit":20}`.
-   Модель отберёт story, Collector скачает комментарии выбранных тредов.
-5. Оцените комментарии: `POST /api/score` с
-   `{"model_id":"<id>","entity":"Kubernetes","limit":5000}`.
-   Выберите модель в дашборде: доступны графики, поиск и HTML-отчёт.
-
-Для следующих live-запросов можно записать ID готовой модели в
-`pipeline.model_id` и пересоздать сервисы через `docker compose up -d --force-recreate`.
-Без обученной модели live-импорт возвращает `409`: классификация story обязательна.
-При наличии готового Student начинайте сразу с шага 4.
-
-Новые метки можно получать от отдельного Teacher (`teacher: service`), но
-GGUF-модель требует дополнительных ресурсов. Для показа с готовыми данными и
-Student поднимать Teacher не нужно.
-
-## Конфигурация и модели
-
-`config.yaml` задаёт сущность, псевдонимы, live-источник, ID модели и локальные пути:
+Большие датасеты и веса не входят в Git. Положите размеченные данные по путям из
+`config.yaml`:
 
 ```yaml
-monitoring:
-  query: Kubernetes
-  aliases: [K8s]
-  source: hacker_news
-pipeline:
-  model_id: null
-  teacher: dataset
-  training_limit: 1200
 snapshot_path: .local-data/data/kubernetes.json
 story_snapshot_path: .local-data/data/kubernetes-stories.json
 ```
 
-По умолчанию используется **один joint CardiffNLP RoBERTa encoder** из
-`runtime/ml/config.yaml`: relevance и sentiment обучаются совместно.
-При первом обучении или загрузке артефакта скачиваются закреплённые базовые веса
-около **0,50 ГБ**, затем используется проверенный кэш. Сам запуск сервисов веса
-не скачивает. Готовые обученные артефакты хранятся в SQLite ML-сервиса.
+Каталог `.local-data/data` подключён к Collector и ML только для чтения. Snapshot
+должен содержать Teacher-метки A–F для комментариев и C/F для story. Источник
+`hn_snapshot` появляется только при наличии файла; `hacker_news` доступен всегда.
 
-Экспериментальный каскад включается только явно:
+Через Swagger под администратором:
+
+1. Импортируйте комментарии: `POST /api/import` с
+   `{"entity":"Kubernetes","source":"hn_snapshot","limit":100}` и продолжайте с
+   `next_cursor`.
+2. Создайте Student: `POST /services/ml/models` с `{"entity":"Kubernetes"}`.
+3. Запустите обучение: `POST /services/ml/models/{id}/train` с
+   `{"teacher":"dataset","mode":"from_scratch","limit":1200}`.
+   Дождитесь `status: succeeded` у `GET /services/ml/jobs/{job_id}`.
+4. Начните живой сбор: `POST /api/import` с
+   `{"entity":"Kubernetes","source":"hacker_news","model_id":"<id>","limit":20}`.
+   Student отберёт story, Collector скачает их комментарии.
+5. Оцените комментарии: `POST /api/score` с
+   `{"model_id":"<id>","entity":"Kubernetes","limit":5000}` и выберите модель в GUI.
+
+Без обученной модели live-импорт возвращает `409`: story-фильтр не заменяется
+лексическим правилом. ID готовой модели можно записать в `pipeline.model_id`.
+Повторное использование существующих томов не требует нового обучения.
+
+### Конфигурация без overlay-файлов
+
+| Переменная | Значение по умолчанию | Назначение |
+|---|---|---|
+| `MONITOR_CONFIG_FILE` | `./config.yaml` | Сущность, источник, датасеты, pipeline |
+| `ML_CONFIG_FILE` | `./runtime/ml/config.yaml` | Backbone и обучение Student |
+| `TEACHER_CONFIG_FILE` | `./runtime/teacher/config.yaml` | GGUF, prompts и llama.cpp |
+
+Переменные задают пути **на компьютере** и подключают файлы в стандартные места
+внутри контейнеров. Например, `ML_CONFIG_FILE=$PWD/runtime/ml/config.yaml`.
+
+Teacher включается профилем Compose:
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.cascade.yml up --build --wait
+docker compose --profile training up --build --wait
 ```
 
-Он использует `config-cascade.yaml` и `runtime/ml/cascade.yaml`: ModernBERT Gate
-для релевантности и RoBERTa Tone для тональности. Обе роли сохраняются в одном
-атомарном артефакте с общими model ID и version. Tone обучается только на
-релевантных комментариях, story обрабатывает только Gate, без sentiment score.
-Суммарная загрузка базовых весов — около **0,80 ГБ**, не расход RAM.
-Не запускайте оба Compose-варианта одновременно на одних портах.
+Для локального GGUF скопируйте файл в `models/teacher.gguf` и укажите в Teacher
+YAML `model_weights.path: /local-model/teacher.gguf` и `is_local: true`.
+Каталог `models/` подключён read-only, а `models/*.gguf` игнорируется Git.
+SHA-256 локального файла вычисляется при запуске.
 
-Версии артефактов immutable и проверяются по SHA-256. API позволяет явно выбрать
-версию; incremental-обучение без новых данных возвращает `skipped`.
-Настройки Student и источников весов находятся в `runtime/ml/*.yaml`,
-SQL — в `runtime/storage/sql/`, промпты Teacher — в `runtime/prompts/`.
-Для собственных базовых весов задайте `model_weights.is_local: true` и путь.
+## Почему в зависимостях SentencePiece и Protobuf
 
-### Ресурсы и ограничения качества
+Они были явно добавлены в `runtime/ml/requirements.txt` коммитом `2c34461` для
+поддержки нативных SentencePiece/DeBERTa tokenizer-ов:
 
-Docker на macOS использует **CPU, не MPS**. Для реальной пары каскада serving
-пяти сервисов измерен на Linux CPU: пик **2,73 ГиБ RSS** без Teacher.
-Это не замер Docker VM, полного обучения или M3/MPS. На Mac проверялись только
-tiny-модели; полного замера реальных весов на M3 нет. Оставляйте запас для
-Docker, ОС и обучения; используйте один ML worker.
+- `sentencepiece` читает и обучает SentencePiece-модели;
+- `protobuf` нужен Transformers для чтения сериализованного `ModelProto` при
+  преобразовании slow SentencePiece tokenizer в fast tokenizer.
 
-**Каскад экспериментальный: цель «все 27 метрик ≥70%» не достигнута.**
-В завершённом исследовании на fixed holdout прошли **10/27**:
-comment relevance F1 — **77,17%**, conditional sentiment macro-F1 — **49,55%**,
-story recall — **25%**. Есть регрессия joint macro-F1 и story recall;
-каскад не заменяет default. Метрики измеряют согласие с Teacher silver,
-а не человеческую accuracy. Последующее исследование остановлено;
-незавершённая пара не подключена к сервису.
+Это не новый сервис и не зависимость Qwen. Default RoBERTa использует
+`vocab.json + merges.txt` и не вызывает этот путь; зависимости нужны только для
+совместимых SentencePiece/DeBERTa конфигураций.
 
 ## Проверки
-
-В `ut/` оставлены три основных smoke-теста:
-
-- обучение, сериализация и inference обеих ролей каскада;
-- CRUD хранилища и удаление устаревших предсказаний после редактирования;
-- одна явно выбранная версия модели в comment/story API.
 
 ```sh
 python3 -m pip install -r requirements.txt
 python3 -m unittest discover -s ut -p 'test_*.py' -v
 ```
 
-`demo/` оставлена **только для CI**: генератор 24 синтетических комментариев и
-8 story, tiny-моделей со случайными весами и API E2E. Реальные выгрузки, веса,
-лаунчеры и исследовательский код там не хранятся. CI собирает пять контейнеров,
-проверяет права, импорт, обучение, scoring, аналитику, HTML-отчёт,
-новый текст, story inference и неизменный incremental.
-Базовые модели и Teacher для этих проверок не скачиваются.
-Синтетический E2E проверяет контракты, **не качество модели**.
+`demo/` нужна только CI: один tiny joint Student со случайными весами,
+24 синтетических комментария и 8 story. CI собирает сервисы и проверяет права,
+импорт, обучение, story/comment inference, scoring, аналитику, HTML-отчёт и
+incremental. Настоящие веса и Teacher не скачиваются; CI проверяет контракты,
+а не качество.
 
 [grade.md](grade.md) связывает реализацию с критериями задания.

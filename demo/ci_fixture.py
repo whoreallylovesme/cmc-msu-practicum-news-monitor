@@ -57,14 +57,13 @@ def prepare(output):
     project["monitoring"]["source"] = "hn_snapshot"
     project["pipeline"].update(model_id=None, teacher="dataset", training_limit=24)
     project.update(snapshot_path="/ci/comments.json", story_snapshot_path="/ci/stories.json")
-    config = yaml.safe_load((ROOT / "runtime/ml/cascade.yaml").read_text())
-    for role in ("relevance", "sentiment"):
-        config["student_" + role] = {
-            "model_weights": {"path": f"/opt/news-models/ci/{role}", "is_local": True},
-            "cache_dir": "/opt/news-models", "device": "cpu", "dtype": "float32",
-            "threads": 1, "batch_size": 4, "max_length": 32, "epochs": 1,
-            "incremental_epochs": 1, "max_steps": 1, "gradient_accumulation": 1,
-        }
+    config = yaml.safe_load((ROOT / "runtime/ml/config.yaml").read_text())
+    config["student_encoder"] = {
+        "model_weights": {"path": "/opt/news-models/ci/student", "is_local": True},
+        "cache_dir": "/opt/news-models", "device": "cpu", "dtype": "float32",
+        "threads": 1, "batch_size": 4, "max_length": 32, "epochs": 1,
+        "incremental_epochs": 1, "max_steps": 1, "gradient_accumulation": 1,
+    }
     services = {}
     for service in ("collector", "ml", "web_master"):
         services[service] = {"volumes": [
@@ -88,10 +87,7 @@ def prepare(output):
 def tiny_models(output):
     import torch
     from tokenizers import Tokenizer, models, pre_tokenizers, processors
-    from transformers import (
-        ModernBertConfig, ModernBertForSequenceClassification, PreTrainedTokenizerFast,
-        RobertaConfig, RobertaForSequenceClassification,
-    )
+    from transformers import PreTrainedTokenizerFast, RobertaConfig, RobertaForSequenceClassification
 
     torch.manual_seed(42)
     vocabulary = {word: index for index, word in enumerate(
@@ -107,22 +103,16 @@ def tiny_models(output):
         tokenizer_object=tokenizer, unk_token="[UNK]", pad_token="[PAD]",
         cls_token="[CLS]", sep_token="[SEP]",
     )
-    common = dict(vocab_size=len(vocabulary), hidden_size=16, intermediate_size=32,
-                  num_hidden_layers=1, num_attention_heads=2, max_position_embeddings=128,
-                  pad_token_id=1)
-    for role, labels, model_type, config in (
-        ("relevance", ["entailment", "not_entailment"], ModernBertForSequenceClassification,
-         ModernBertConfig(**common, local_attention=8, global_attn_every_n_layers=1,
-                          reference_compile=False, cls_token_id=2, sep_token_id=3,
-                          classifier_pooling="mean")),
-        ("sentiment", ["negative", "neutral", "positive"], RobertaForSequenceClassification,
-         RobertaConfig(**common, bos_token_id=2, eos_token_id=3, type_vocab_size=1)),
-    ):
-        config.id2label = dict(enumerate(labels))
-        config.label2id = {label: index for index, label in enumerate(labels)}
-        target = output / role
-        model_type(config).save_pretrained(target)
-        tokenizer.save_pretrained(target)
+    config = RobertaConfig(
+        vocab_size=len(vocabulary), hidden_size=16, intermediate_size=32,
+        num_hidden_layers=1, num_attention_heads=2, max_position_embeddings=128,
+        pad_token_id=1, bos_token_id=2, eos_token_id=3, type_vocab_size=1,
+        id2label={0: "negative", 1: "neutral", 2: "positive"},
+        label2id={"negative": 0, "neutral": 1, "positive": 2},
+    )
+    target = output / "student"
+    RobertaForSequenceClassification(config).save_pretrained(target)
+    tokenizer.save_pretrained(target)
 
 
 if __name__ == "__main__":

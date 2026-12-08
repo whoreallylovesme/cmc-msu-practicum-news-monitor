@@ -13,8 +13,9 @@ services:
     environment:
       TEACHER_MODEL_CACHE_DIR: /models
     volumes:
-      - ./runtime/teacher/config.yaml:/app/runtime/teacher/config.yaml:ro
+      - ${TEACHER_CONFIG_FILE:-./runtime/teacher/config.yaml}:/app/runtime/teacher/config.yaml:ro
       - teacher-models:/models
+      - ./models:/local-model:ro
     ports:
       - "127.0.0.1:${MONITOR_TEACHER_PORT:-8082}:8000"
     healthcheck: *health
@@ -24,7 +25,7 @@ services:
       context: .
       dockerfile: runtime/collector/Dockerfile
     volumes:
-      - ./config.yaml:/app/config.yaml:ro
+      - ${MONITOR_CONFIG_FILE:-./config.yaml}:/app/config.yaml:ro
       - collector-data:/data
       - ./.local-data/data:/app/.local-data/data:ro
       - ./runtime/collector/config.yaml:/app/runtime/collector/config.yaml:ro
@@ -35,6 +36,7 @@ services:
       context: .
       dockerfile: runtime/storage/Dockerfile
     volumes:
+      - ${MONITOR_CONFIG_FILE:-./config.yaml}:/app/config.yaml:ro
       - storage-data:/data
       - ./runtime/storage/config.yaml:/app/runtime/storage/config.yaml:ro
     healthcheck: *health
@@ -47,11 +49,11 @@ services:
       STORAGE_URL: http://storage:8000
       MONITOR_DATA_DIR: /data
     volumes:
-      - ./config.yaml:/app/config.yaml:ro
+      - ${MONITOR_CONFIG_FILE:-./config.yaml}:/app/config.yaml:ro
       - ml-data:/data
       - ./.local-data/data:/app/.local-data/data:ro
       - student-weights:/opt/news-models
-      - ./runtime/ml/config.yaml:/app/runtime/ml/config.yaml:ro
+      - ${ML_CONFIG_FILE:-./runtime/ml/config.yaml}:/app/runtime/ml/config.yaml:ro
     depends_on:
       storage:
         condition: service_healthy
@@ -69,7 +71,7 @@ services:
     ports:
       - "127.0.0.1:${MONITOR_API_PORT:-8081}:8000"
     volumes:
-      - ./config.yaml:/app/config.yaml:ro
+      - ${MONITOR_CONFIG_FILE:-./config.yaml}:/app/config.yaml:ro
       - ./runtime/web_master/config.yaml:/app/runtime/web_master/config.yaml:ro
     depends_on:
       collector:
@@ -85,6 +87,7 @@ services:
       context: .
       dockerfile: runtime/visualization/Dockerfile
     volumes:
+      - ${MONITOR_CONFIG_FILE:-./config.yaml}:/app/config.yaml:ro
       - ./runtime/visualization/config.yaml:/app/runtime/visualization/config.yaml:ro
     ports:
       - "127.0.0.1:${MONITOR_UI_PORT:-8080}:8000"

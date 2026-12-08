@@ -2,10 +2,11 @@
 
 Teacher получает сущность, её алиасы, комментарий, родительский комментарий и
 заголовок треда. Одна GGUF-модель совместно выбирает A–E (от сильно отрицательного
-до сильно положительного отношения к сущности) или F (не по теме). Регулярные
-выражения и отдельный фильтр упоминаний не участвуют в разметке.
+до сильно положительного отношения к сущности) или F (не по теме). Для story
+используются заголовок и HN self-text с прямой разметкой C (relevant) или F.
+Регулярные выражения и отдельный фильтр упоминаний не участвуют в разметке.
 Шесть вероятностей — сохранённый формат разметки учителя.
-Текущий ученик объединяет A+B, C и D+E в три тона и отдельно учит
+Текущий joint Student объединяет A+B, C и D+E в три тона и отдельно учит
 релевантность по F. Его скалярная оценка имеет фиксированную шкалу 0–1.
 
 ```sh
@@ -13,7 +14,7 @@ python runtime/teacher/main.py --config runtime/teacher/config.yaml
 ```
 
 Swagger: [localhost:8082/docs](http://127.0.0.1:8082/docs). Доступны `GET /health`,
-`GET /metadata`, `POST /label`. Метаданные и Swagger работают без загрузки весов.
+`GET /metadata`, `POST /label` и `POST /stories/label`. Метаданные и Swagger работают без загрузки весов.
 Первый запрос разметки проверяет или скачивает модель и запускает локальный
 `llama-server`. Завершение Teacher останавливает только запущенный им процесс.
 Нативный запуск не требует Docker.
@@ -28,7 +29,8 @@ revision и кэш разметки. Для удалённого файла SHA-
 A–F. Выбранная GGUF-модель Q8_0, её ревизия и SHA-256 указаны в поставляемом YAML.
 Vision projector для текстовой разметки не нужен.
 
-Для файла на компьютере сначала укажите в `runtime/teacher/config.yaml`:
+Для файла на компьютере скопируйте GGUF в `models/teacher.gguf` и укажите в
+`runtime/teacher/config.yaml`:
 
 ```yaml
 model_weights:
@@ -36,17 +38,14 @@ model_weights:
   is_local: true
 ```
 
-Затем подключите файл через overlay Compose:
+Затем используйте обычный `docker-compose.yml` без overlay:
 
 ```sh
-MODEL_LOCAL_PATH=/absolute/path/model.gguf \
-docker compose -p hn-monitor-demo-kubernetes \
-  -f docker-compose.yml -f docker-compose.local-model.yml \
-  --profile training up --build --wait
+docker compose --profile training up --build --wait
 ```
 
-`MODEL_LOCAL_PATH` задаёт только файл для bind mount. Выбор локальных весов
-определяется YAML; дополнительного переключателя модели в окружении нет.
+Каталог `models/` монтируется в `/local-model` только для чтения, а
+`models/*.gguf` не попадает в Git. Выбор локальных весов определяется YAML.
 
 Параметры `llama` задают бинарный файл, потоки CPU, контекст, GPU layers,
 параллелизм и timeout. `context_size` — лимит одного запроса; общий контекст

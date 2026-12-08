@@ -1,9 +1,9 @@
 """Two-level entity-conditioned student and public prediction metrics."""
 
-import sys
 import time
 
 import numpy as np
+import neural
 from sklearn.metrics import (
     accuracy_score, classification_report, confusion_matrix, f1_score,
     precision_score, recall_score,
@@ -14,20 +14,6 @@ from lib.ml.sentiment import CHOICES, OFF_TOPIC, SCORE_LEVELS
 
 SCORES = np.asarray(SCORE_LEVELS)
 COARSE_NAMES = ["negative", "neutral", "positive", "off-topic"]
-
-
-def _backend(architecture):
-    if architecture == "cascade":
-        import cascade
-
-        return cascade
-    if architecture != "joint":
-        raise ValueError("Student architecture must be joint or cascade")
-    if "cascade" in sys.modules:
-        sys.modules["cascade"].clear_cache()
-    import neural
-
-    return neural
 
 
 def normalized_distribution(values):
@@ -68,15 +54,14 @@ def fit(items, targets, kind, config, prior=None, on_epoch=None, *, stories=None
     statistic = config.get("score_statistic", "mean")
     if statistic not in {"mean", "median"}:
         raise ValueError("score_statistic must be mean or median")
-    architecture = config.get("architecture", "joint")
-    if prior is not None and prior.get("architecture", "joint") != architecture:
+    if config.get("architecture", "joint") != "joint":
+        raise ValueError("Only the joint Student is supported")
+    if prior is not None and prior.get("architecture", "joint") != "joint":
         raise ValueError("Student architecture changed; train from scratch")
-    backend = _backend(architecture)
-
     labels = np.stack([normalized_distribution(target) for target in targets]).astype(np.float32)
     story_labels = np.stack([normalized_distribution(target) for target in story_targets]).astype(np.float32)
-    artifact, optimization = backend.fit(items, labels, config, prior, on_epoch=on_epoch,
-                                        stories=stories, story_targets=story_labels)
+    artifact, optimization = neural.fit(items, labels, config, prior, on_epoch=on_epoch,
+                                       stories=stories, story_targets=story_labels)
     artifact["score_statistic"] = statistic
     optimization.update(
         training_examples=len(items), training_items=len({str(item["id"]) for item in items}),
@@ -89,7 +74,7 @@ def fit(items, targets, kind, config, prior=None, on_epoch=None, *, stories=None
 def predict(artifact, items):
     if artifact.get("kind") != "encoder":
         raise ValueError("This artifact is not a supported encoder student")
-    return _backend(artifact.get("architecture", "joint")).predict(artifact, items)
+    return neural.predict(artifact, items)
 
 
 def relevant_score(distribution, statistic="mean"):
@@ -128,10 +113,8 @@ def predictions(artifact, items):
 def predict_stories(artifact, items):
     if artifact.get("kind") != "encoder":
         raise ValueError("This artifact is not a supported encoder student")
-    backend = _backend(artifact.get("architecture", "joint"))
-
     result = []
-    for item, distribution in zip(items, backend.predict_stories(artifact, items)):
+    for item, distribution in zip(items, neural.predict_stories(artifact, items)):
         relevant, offtopic = (float(value) for value in distribution)
         prediction = {
             "story_id": item.get("story_id") or item["id"],
