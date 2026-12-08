@@ -6,6 +6,6 @@ __pycache__/
 .local-data/
 models/*.gguf
 .impeccable/
-# Runtime output belongs in volumes or .local-data; prepared datasets live in demo/.
+# Datasets and runtime output belong in volumes or .local-data/.
 runtime/**/*.json
 runtime/**/*.joblib

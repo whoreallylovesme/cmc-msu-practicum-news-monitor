@@ -2,10 +2,10 @@ monitoring:
   query: Kubernetes
   aliases:
     - K8s
-  source: hn_snapshot
+  source: hacker_news
 pipeline:
   model_id: null
   teacher: dataset
   training_limit: 1200
-snapshot_path: demo/data/kubernetes.json
-story_snapshot_path: demo/data/kubernetes-stories.json
+snapshot_path: .local-data/data/kubernetes.json
+story_snapshot_path: .local-data/data/kubernetes-stories.json

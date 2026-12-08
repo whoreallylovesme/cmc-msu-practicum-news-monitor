@@ -20,7 +20,6 @@ RUN python -m pip install --no-cache-dir "torch==${TORCH_VERSION}" --index-url $
 COPY lib ./lib
 COPY config.yaml ./config.yaml
 COPY runtime/ml ./runtime/ml
-COPY demo/data ./demo/data
 RUN install -d -o 10001 -g 10001 /data /opt/news-models
 USER 10001:10001
 WORKDIR /app/runtime/ml

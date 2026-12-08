@@ -1,4 +1,4 @@
-"""Verify the prelabelled Hacker News demo through the real five-service API."""
+"""Exercise the five-service API with disposable synthetic CI data."""
 
 import json
 import logging
@@ -96,7 +96,7 @@ def validate_story_prediction(prediction, story_id):
 
 
 def main(argv=None):
-    _, config = load_cli_config(ROOT / "demo/kubernetes.yaml", argv)
+    _, config = load_cli_config(ROOT / "demo/ci.yaml", argv)
     args = SimpleNamespace(**config["check"])
     args.url = os.environ.get("MONITOR_E2E_URL", args.url)
     args.ui_url = os.environ.get("MONITOR_E2E_UI_URL", args.ui_url)
@@ -122,7 +122,7 @@ def main(argv=None):
         raise ValueError(f"The complete dataset demo needs check.training_limit between {expected_items} and 10000")
     scale = config.get("score_scale", {"min": SCORE_MIN, "max": SCORE_MAX})
     assert scale == {"min": SCORE_MIN, "max": SCORE_MAX}, "The public score scale must be 0–1"
-    batch_request = {"entity": entity, "limit": args.batch_size}
+    batch_request = {"entity": entity, "source": source, "limit": args.batch_size}
     assert_status(args.url, 401, "/api/config", role=None)
     assert_status(args.url, 403, "/api/import", body=batch_request, role="viewer")
     cursor = None
@@ -249,7 +249,7 @@ def main(argv=None):
     proof = {"status": "passed", "dataset": dataset["name"], "entity": entity, "source": "hn_snapshot", "label_source": "dataset",
              "dataset_rows": len(expected), "story_dataset_rows": expected_story_items,
              "label_sources": dataset["sources"], "labels": dataset["classes"],
-             "reference_kind": "prelabelled silver dataset; not independent human gold",
+              "reference_kind": "synthetic CI labels; not quality evidence",
              "imported": received, "import_batches": batches, "unique_stored_ids": len(set(ids)),
              "anonymous_HTTP": 401, "viewer_write_HTTP": 403, "models": results}
     write_json(proof)

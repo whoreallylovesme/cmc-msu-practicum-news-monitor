@@ -1,0 +1,8 @@
+check:
+  url: http://127.0.0.1:8081
+  ui_url: http://127.0.0.1:8080
+  entity: null
+  pages: 10
+  batch_size: 4
+  training_limit: 24
+  timeout: 300
