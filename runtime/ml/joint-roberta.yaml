@@ -1,0 +1,53 @@
+# Legacy joint model profile for the original 1,200-comment reference.
+data_dir: /data
+storage_url: http://storage:8000
+storage_timeout: 20
+storage_page_size: 200
+teacher_service_url: http://teacher:8000
+teacher_service_timeout: 3600
+teacher_service_batch_size: 4
+incremental_replay_items: 256
+incremental_holdout_items: 200
+validation_fraction: 0.2
+score_statistic: mean
+student_encoder:
+  model_weights:
+    path: https://huggingface.co/cardiffnlp/twitter-roberta-base-sentiment-latest/resolve/3216a57f2a0d9c45a2e6c20157c20c49fb4bf9c7/pytorch_model.bin
+    is_local: false
+    sha256: 4d24a3e32a88ed1c4e5b789fc6644e2e767500554e954b27dccf52a8e762cbae
+    size_bytes: 501045531
+  companion_assets:
+    config.json:
+      sha256: d2fba19997da698157196ba16f5fcb30a97a7551cef6845a0f3d743ee19c6129
+      size_bytes: 929
+    vocab.json:
+      sha256: 06b4d46c8e752d410213d9548eb27a54db70fda0319b6271fb8d59dead5e1cab
+      size_bytes: 898822
+    merges.txt:
+      sha256: 1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5
+      size_bytes: 456318
+    special_tokens_map.json:
+      sha256: 378eb3bf733eb16e65792d7e3fda5b8a4631387ca04d2015199c4d4f22ae554d
+      size_bytes: 239
+  cache_dir: /opt/news-models
+  download_timeout: 900
+  max_model_bytes: 2147483648
+  device: auto
+  dtype: float32
+  training_mode: full
+  threads: 4
+  max_length: 512
+  batch_size: 4
+  gradient_accumulation: 4
+  epochs: 6
+  incremental_epochs: 1
+  max_steps: null
+  log_every_steps: 50
+  learning_rate: 0.00001
+  head_learning_rate: 0.001
+  warmup_ratio: 0.1
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  distillation_temperature: 1.0
+  gradient_checkpointing: true
+  seed: 42

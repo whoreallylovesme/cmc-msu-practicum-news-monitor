@@ -1,7 +1,7 @@
 """Response-header filtering shared by HTTP gateways."""
 
 
-FORWARDED_HEADERS = ("content-type", "content-disposition", "www-authenticate")
+FORWARDED_HEADERS = ("content-type", "content-disposition", "www-authenticate", "retry-after")
 
 
 def forwarded_headers(headers):

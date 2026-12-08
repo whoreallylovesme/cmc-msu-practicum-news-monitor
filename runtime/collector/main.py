@@ -119,11 +119,12 @@ def register_provider(provider: NewsProvider):
     SOURCES[provider.name] = provider
 
 
-register_provider(ArchiveSource(
-    Path(PROJECT["snapshot_path"]),
-    name="hn_snapshot", description="Saved Hacker News discussions for offline replay",
-    chronological=True,
-))
+snapshot = Path(PROJECT["snapshot_path"])
+if snapshot.is_file():
+    register_provider(ArchiveSource(
+        snapshot, name="hn_snapshot", description="Saved Hacker News discussions for offline replay",
+        chronological=True,
+    ))
 register_provider(HackerNewsSource(CONFIG["live"]))
 JOURNAL = LoadJournal(DATA_DIR / "loads.jsonl")
 app = FastAPI(title="Hacker News Collector", version="1.0.0")

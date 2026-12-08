@@ -26,6 +26,7 @@ services:
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - collector-data:/data
+      - ./.local-data/data:/app/.local-data/data:ro
       - ./runtime/collector/config.yaml:/app/runtime/collector/config.yaml:ro
     healthcheck: *health
 
@@ -48,6 +49,7 @@ services:
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - ml-data:/data
+      - ./.local-data/data:/app/.local-data/data:ro
       - student-weights:/opt/news-models
       - ./runtime/ml/config.yaml:/app/runtime/ml/config.yaml:ro
     depends_on:

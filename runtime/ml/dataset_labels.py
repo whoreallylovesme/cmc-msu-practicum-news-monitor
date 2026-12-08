@@ -1,4 +1,4 @@
-"""Load prepared labels from the same real HN snapshot used by the demo."""
+"""Load prepared labels from the configured local discussion snapshot."""
 
 import hashlib
 import json

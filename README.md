@@ -1,54 +1,33 @@
 # Мониторинг обсуждений Kubernetes на Hacker News
 
-Система собирает комментарии Hacker News, определяет их отношение к Kubernetes и
-релевантность, показывает динамику, источники и исходные тексты. Пользователь
-работает с дашбордом и HTML-отчётом; сущность, источник и параметры обучения
-задаются в YAML.
-
-## Пользовательские сценарии
-
-1. **Импорт данных:** replay сохранённого снимка либо модельный отбор live story и загрузка их комментариев.
-2. **Обучение и применение модели:** создать Student, обучить или дообучить его,
-   классифицировать story, оценить комментарии и получить предсказание для нового текста.
-3. **Анализ обсуждений:** смотреть динамику по дням/неделям, источники, сводку и
-   комментарии выбранного периода, искать слова в текстах.
-4. **Экспорт результата:** скачать HTML-отчёт по выбранной модели и сущности.
-
-Первые два сценария доступны администратору через API; читателю доступны анализ,
-поиск, комментарии и отчёт в GUI и через API. ML-модель участвует в отборе live
-story, оценке, аналитике, фильтрации релевантных упоминаний и отчёте.
+Система собирает обсуждения, определяет релевантность и тональность относительно
+сущности, показывает динамику, исходные комментарии и HTML-отчёт.
+Отбор live story выполняет ML-модель, а не regex или поиск ключевых слов.
 
 ## Архитектура
 
-| Сервис | Адрес в Docker-сети | Ответственность |
-|---|---|---|
-| Collector | `collector:8000` | Широкие story-кандидаты, выбранные треды, replay, курсоры и журнал |
-| Storage | `storage:8000` | CRUD, SQLite, FTS5, метки, предсказания и аналитика |
-| ML | `ml:8000` | Обучение, дообучение, версии, валидация и inference |
-| Web Master | `web_master:8000` | Авторизация, gateway и пользовательские API-сценарии |
-| Visualization | `visualization:8000` | Plotly Dash, интерактивный GUI и общий Swagger |
-| Teacher, опционально | `teacher:8000` | Разметка новых примеров отдельной GGUF-моделью |
+| Сервис | Ответственность |
+|---|---|
+| Collector | Live story-кандидаты, загрузка выбранных тредов, курсоры и журнал |
+| Storage | SQLite, CRUD, FTS5, метки, предсказания и аналитика |
+| ML | Обучение Student, версии артефактов, валидация и inference |
+| Web Master | Авторизация, gateway и пользовательские сценарии |
+| Visualization | Plotly Dash, интерактивный GUI и общий Swagger |
+| Teacher, опционально | Генерация новых silver-меток через GGUF/llama.cpp |
 
-Пять основных сервисов независимы и обязательны для демонстрации. Teacher нужен
-для генерации новых silver-меток и подключается профилем Compose `training`.
-У каждого сервиса есть собственные `main.py`, `config.yaml`, Dockerfile и HTTP API.
-Наружу обычно публикуются только Web Master и Visualization; внутренние адреса не
-являются публичными.
+Первые пять сервисов обязательны. Teacher подключается отдельным профилем
+`training`; для применения обученного Student он не нужен.
+Каждый сервис имеет собственные конфиг, Dockerfile и API.
 
-## Запуск
+## Запуск на Mac
 
-Нужны Docker с Compose и Python 3. Команды выполняются из корня проекта:
+Нужен Docker с Compose. Команды из корня проекта:
 
 ```sh
 cp -n .env.example .env
-python3 -m pip install -r demo/requirements.txt
-python3 demo/start.py --config demo/kubernetes.yaml
+mkdir -p .local-data/data
+docker compose up --build --wait
 ```
-
-Команда собирает пять сервисов, импортирует 1200 размеченных комментариев,
-обучает Student, выполняет полный API E2E и оставляет UI работающим. При первом
-запуске скачиваются закреплённые веса Student, около 0,79 ГБ. GGUF Teacher для
-готовой разметки не нужен.
 
 | Интерфейс | Адрес |
 |---|---|
@@ -56,164 +35,129 @@ python3 demo/start.py --config demo/kubernetes.yaml
 | Общий Swagger | http://127.0.0.1:8080/gateway-docs |
 | Web Master | http://127.0.0.1:8081/docs |
 
-Учётные записи по умолчанию: `admin / admin-demo` и `viewer / viewer-demo`.
-Пароли и порты меняются в `.env` и `demo/kubernetes.yaml`.
+Локальные учётные записи: `admin / admin-demo`, `viewer / viewer-demo`.
+Пароли и порты меняются в `.env`.
 
-Остановка с сохранением данных и моделей:
-
-```sh
-docker compose -p hn-monitor-demo-kubernetes down
-```
-
-Повторная проверка уже запущенного демо:
+Запуск поднимает приложение, **но не импортирует данные и не обучает модель**.
+Данные и обученные модели сохраняются в Docker volumes. На чистой установке
+дашборд пуст, пока администратор не подготовит Student и не запустит сбор.
+Перезапуск существующих томов не требует повторного обучения.
 
 ```sh
-python3 demo/e2e.py --config demo/kubernetes.yaml
+docker compose down
 ```
 
-## Данные и модели
+Эта команда сохраняет данные и модели; не добавляйте `-v`, если они нужны.
 
-`demo/data/kubernetes.json` содержит 1200 публичных комментариев из 26 обсуждений
-HN за фиксированный интервал 2025 года. Сохранены исходный текст, дата, ссылка,
-заголовок и родительский комментарий. Выборка использует наиболее обсуждаемые треды среди первых 100 search hits на термин
-и один глобальный детерминированный cap по SHA-256, без квот по
-тональности, релевантности или типу ответа. Metadata рядом содержит источник,
-границы, фактическое покрытие по неделям, число строк и SHA-256.
+### Подготовка Student и живой показ
 
-`demo/data/kubernetes-stories.json` содержит 146 story-кандидатов с заголовком и
-HN self-text. Сюда входят story из снимка комментариев и широкая выдача HN без
-entity query; все они размечены Teacher как `C` (релевантно) или `F` (off-topic).
-Разбиение train/holdout стратифицировано по Teacher-классу. Metadata раскрывает
-`origin`, классы и временные границы каждой подвыборки: широкие кандидаты собраны
-из нескольких chronological pages, а не из всего полугодового окна, поэтому origin
-и класс могут быть связаны. Внешние статьи по URL не скачиваются. Это обогащённая
-silver-выборка, а не оценка живой частоты релевантных story на HN.
+Для первого обучения нужны комментарии с метками и story-выборка. Большие снимки
+не входят в Git: положите собственные данные по путям `snapshot_path` и
+`story_snapshot_path` из `config.yaml`. Каталог `.local-data/data` подключён
+к Collector и ML только для чтения. Сохранённый снимок регистрирует источник
+`hn_snapshot`; без файла доступен только live-источник `hacker_news`.
 
-Эффективный story split согласован с comment split: story train не пересекается с
-comment holdout, а story-holdout, попавшие в comment train, исключаются из оценки
-с явным `story_excluded_items` и списком ID. Изменение story-снимка или конфликт
-старых story-train ролей с новым comment holdout требуют `from_scratch`.
+Через Swagger, под администратором:
 
-Разметка A–F получена от Teacher и является **model-generated silver**, а не
-человеческим эталоном. Согласие Student с ней измеряет дистилляцию, а не
-независимую точность на HN. Story и comment holdout-метрики сохраняются отдельно.
-Hard silver для комментариев строится по тому же coarse-правилу A+B/C/D+E/F, что и
-inference, а не по raw six-way argmax. Conditional polarity считается на принятых
-релевантных комментариях; совместные gold-relevant метрики сохранены отдельно.
+1. Импортируйте подготовленные комментарии: `POST /api/import` с
+   `{"source":"hn_snapshot","limit":100}`; продолжайте с `next_cursor`.
+2. Создайте Student: `POST /services/ml/models` с `{"entity":"Kubernetes"}`.
+3. Обучите его: `POST /services/ml/models/{id}/train` с
+   `{"teacher":"dataset","mode":"from_scratch","limit":1200}`.
+   Дождитесь `status: succeeded` у `GET /services/ml/jobs/{job_id}`.
+4. Начните **живой сбор**: `POST /api/import` с
+   `{"source":"hacker_news","model_id":"<id>","limit":20}`.
+   Модель отберёт story, Collector скачает комментарии выбранных тредов.
+5. Оцените комментарии: `POST /api/score` с
+   `{"model_id":"<id>","entity":"Kubernetes","limit":5000}`.
+   Выберите модель в дашборде: доступны графики, поиск и HTML-отчёт.
 
-Один Student — ModernBERT с LoRA и четырьмя выходными logits: отрицательный,
-нейтральный, положительный и off-topic. Вход явно содержит `Input type: story`
-или `Input type: comment`. Story обучает только relevance-logit мягкой целью
-Teacher `P(F)`; комментарий совместно обучает relevance и три тона через A–F
-дистилляцию. Комментарий получает текст, заголовок и родительский контекст.
-Веса классов вычисляются только по train-частотам; holdout не участвует в их
-подборе. Окончательная релевантность на обоих уровнях определяется классификатором
-по `P(F) < 0.5`, не regex и не проверка наличия упоминания. Скалярная оценка 0–1
-выдаётся только релевантным комментариям; story sentiment score не получает.
+Для следующих live-запросов можно записать ID готовой модели в
+`pipeline.model_id` и пересоздать сервисы через `docker compose up -d --force-recreate`.
+Без обученной модели live-импорт возвращает `409`: классификация story обязательна.
+При наличии готового Student начинайте сразу с шага 4.
 
-Живой сбор работает так: Collector получает широкую страницу
-`/search_by_date?tags=story` без entity query, Web Master вызывает
-`/predict/stories`, Collector скачивает только принятые моделью треды, затем тот же
-artifact оценивает их комментарии. Лексического story-фильтра нет. Offline-снимок
-воспроизводится целиком без сетевого story-gate.
+Новые метки можно получать от отдельного Teacher (`teacher: service`), но
+GGUF-модель требует дополнительных ресурсов. Для показа с готовыми данными и
+Student поднимать Teacher не нужно.
 
-ML поддерживает immutable-версии артефактов с SHA-256, предсказание явной версии,
-дообучение на новых/изменённых примерах и `skipped`, если данных для обновления
-нет. Registry хранится в SQLite.
+## Конфигурация и модели
 
-Teacher — отдельная model-agnostic HTTP-граница. Поставляемая GGUF-конфигурация
-использует llama.cpp b12192: комментарии получают короткое `EVIDENCE` и
-grammar-constrained A–F, story — прямой constrained C/F. Промпты находятся в
-`runtime/prompts/target_sentiment_evidence.txt` и
-`runtime/prompts/story_relevance.txt`; модель и параметры задаются в YAML.
-
-## Фактический замер качества
-
-Полный CUDA E2E модели `de028c5af77e486190e82114797d18fe`, version 1, прошёл:
-импорт и scoring 1200 комментариев, story inference тем же artifact и unchanged
-incremental → `skipped`. Обучение заняло 214 секунд; trainable parameters 2,43 млн
-из 398,27 млн, несжатый adapter 9,72 МБ.
-
-| Teacher silver holdout | Examples | Accuracy | Precision | Recall | F1 |
-|---|---:|---:|---:|---:|---:|
-| Story relevance | 27, включая 4 relevant | 100% | 100% | 100% | 100% |
-| Comment relevance | 504 из 5 тредов | 89,29% | 90,51% | 89,86% | 90,18% |
-
-Для комментариев coarse class agreement 66,07%, macro-F1 54,22%. Conditional
-polarity на 248 принятых релевантных комментариях: accuracy 52,82%, macro-F1
-48,26%; positive recall 21,62%. Поэтому результат не является доказательством
-одинаково высокого качества всех метрик.
-
-Это **согласие с Teacher silver**, а не человеческая accuracy. Story holdout очень
-мал: одна ошибка relevant меняет recall на 25 процентных пунктов; origin и класс
-в обогащённой выборке связаны. Пять story, пересекающихся с comment train,
-исключены из story-оценки. Comment holdout содержит только пять независимых тредов.
-100% story relevance на этой выборке не является оценкой качества на всём HN.
-
-## Конфигурация
+`config.yaml` задаёт сущность, псевдонимы, live-источник, ID модели и локальные пути:
 
 ```yaml
 monitoring:
   query: Kubernetes
   aliases: [K8s]
-  source: hn_snapshot  # или hacker_news
+  source: hacker_news
 pipeline:
   model_id: null
   teacher: dataset
   training_limit: 1200
-snapshot_path: demo/data/kubernetes.json
-story_snapshot_path: demo/data/kubernetes-stories.json
+snapshot_path: .local-data/data/kubernetes.json
+story_snapshot_path: .local-data/data/kubernetes-stories.json
 ```
 
-`monitoring.source` задаёт источник по умолчанию. Для живого сбора нужен обученный
-`pipeline.model_id` либо `model_id` в `/api/import`: без Student story не отбираются.
-`pipeline.teacher: service` используется при обучении на новых Teacher-метках; для
-inference уже обученного artifact Teacher не нужен. Live `limit` ограничивает число
-story-кандидатов, их треды загружаются целиком; offline `limit` по-прежнему
-ограничивает число комментариев в батче.
+По умолчанию используется **один joint CardiffNLP RoBERTa encoder** из
+`runtime/ml/config.yaml`: relevance и sentiment обучаются совместно.
+При первом обучении или загрузке артефакта скачиваются закреплённые базовые веса
+около **0,50 ГБ**, затем используется проверенный кэш. Сам запуск сервисов веса
+не скачивает. Готовые обученные артефакты хранятся в SQLite ML-сервиса.
 
-Настройки Student находятся в `runtime/ml/config.yaml`. SQL-схема, FTS5, триггеры
-и запросы Storage находятся в `runtime/storage/sql/`, а не в Python-строках.
-Оба промпта Teacher находятся в `runtime/prompts/`.
-
-## Подготовка нового снимка
-
-`demo/prepare.py` скачивает публичные обсуждения, очищает HTML, применяет один
-глобальный cap и пакетно размечает каждый комментарий через Teacher.
-`demo/prepare_stories.py` добавляет широкие story-кандидаты, размечает их C/F и
-стратифицирует train/holdout. Resume-файлы сохраняются после каждого батча.
-Параметры окон, лимитов, URL Teacher и путей находятся в `demo/prepare.yaml`:
+Экспериментальный каскад включается только явно:
 
 ```sh
-python3 demo/prepare.py --config demo/prepare.yaml
-python3 demo/prepare_stories.py --config demo/prepare.yaml
+docker compose -f docker-compose.yml -f docker-compose.cascade.yml up --build --wait
 ```
 
-Повторная выгрузка может отличаться после редактирования или удаления записей HN.
-Датасет в репозитории является границей воспроизводимости демонстрации.
+Он использует `config-cascade.yaml` и `runtime/ml/cascade.yaml`: ModernBERT Gate
+для релевантности и RoBERTa Tone для тональности. Обе роли сохраняются в одном
+атомарном артефакте с общими model ID и version. Tone обучается только на
+релевантных комментариях, story обрабатывает только Gate, без sentiment score.
+Суммарная загрузка базовых весов — около **0,80 ГБ**, не расход RAM.
+Не запускайте оба Compose-варианта одновременно на одних портах.
+
+Версии артефактов immutable и проверяются по SHA-256. API позволяет явно выбрать
+версию; incremental-обучение без новых данных возвращает `skipped`.
+Настройки Student и источников весов находятся в `runtime/ml/*.yaml`,
+SQL — в `runtime/storage/sql/`, промпты Teacher — в `runtime/prompts/`.
+Для собственных базовых весов задайте `model_weights.is_local: true` и путь.
+
+### Ресурсы и ограничения качества
+
+Docker на macOS использует **CPU, не MPS**. Для реальной пары каскада serving
+пяти сервисов измерен на Linux CPU: пик **2,73 ГиБ RSS** без Teacher.
+Это не замер Docker VM, полного обучения или M3/MPS. На Mac проверялись только
+tiny-модели; полного замера реальных весов на M3 нет. Оставляйте запас для
+Docker, ОС и обучения; используйте один ML worker.
+
+**Каскад экспериментальный: цель «все 27 метрик ≥70%» не достигнута.**
+В завершённом исследовании на fixed holdout прошли **10/27**:
+comment relevance F1 — **77,17%**, conditional sentiment macro-F1 — **49,55%**,
+story recall — **25%**. Есть регрессия joint macro-F1 и story recall;
+каскад не заменяет default. Метрики измеряют согласие с Teacher silver,
+а не человеческую accuracy. Последующее исследование остановлено;
+незавершённая пара не подключена к сервису.
 
 ## Проверки
 
-```sh
-python3 -m unittest discover -s ut -p 'test_*.py'
-python3 demo/e2e.py --config demo/kubernetes.yaml
-```
+В `ut/` оставлены три основных smoke-теста:
 
-CI собирает пять контейнеров, выполняет модульные тесты и полный Kubernetes E2E:
-импорт без дублей, права 401/403, обучение, оценку всех строк, аналитику, поиск,
-HTML-отчёт, новый текст и неизменный incremental → `skipped`. CPU-прогон CI
-ограничивает обучение двумя шагами: это проверка контрактов, не оценка качества.
-
-Нативный запуск Python 3.12:
+- обучение, сериализация и inference обеих ролей каскада;
+- CRUD хранилища и удаление устаревших предсказаний после редактирования;
+- одна явно выбранная версия модели в comment/story API.
 
 ```sh
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python demo/run.py --config demo/kubernetes.yaml
+python3 -m pip install -r requirements.txt
+python3 -m unittest discover -s ut -p 'test_*.py' -v
 ```
 
-При `native.base_port: 8100` Web Master доступен на 8103, UI — на 8104, опциональный
-Teacher — на 8105. Нативный запуск останавливается через Ctrl+C.
+`demo/` оставлена **только для CI**: генератор 24 синтетических комментариев и
+8 story, tiny-моделей со случайными весами и API E2E. Реальные выгрузки, веса,
+лаунчеры и исследовательский код там не хранятся. CI собирает пять контейнеров,
+проверяет права, импорт, обучение, scoring, аналитику, HTML-отчёт,
+новый текст, story inference и неизменный incremental.
+Базовые модели и Teacher для этих проверок не скачиваются.
+Синтетический E2E проверяет контракты, **не качество модели**.
 
-[grade.md](grade.md) связывает реализацию с критериями задания. Данные выполнения,
-веса, логи и результаты сохраняются в томах или `.local-data/` и не коммитятся.
+[grade.md](grade.md) связывает реализацию с критериями задания.

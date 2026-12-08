@@ -4,15 +4,21 @@ import hashlib
 import io
 import json
 import sqlite3
+import threading
 from contextlib import closing
-from functools import lru_cache
 
 import joblib
+
+
+MAX_ARTIFACT_BYTES = 950_000_000  # Headroom below SQLite's usual 1GB row/BLOB limit.
 
 
 class Registry:
     def __init__(self, path):
         self.path = path
+        self._load_lock = threading.Lock()
+        self._cached_key = None
+        self._cached_artifact = None
         with closing(sqlite3.connect(self.path)) as connection:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript("""
@@ -36,6 +42,8 @@ class Registry:
         return json.loads(row[0]) if row else {"models": {}, "jobs": {}}
 
     def save(self, state, revision=None):
+        if revision is not None and len(revision[3]) > MAX_ARTIFACT_BYTES:
+            raise ValueError("Serialized model artifact exceeds the safe SQLite BLOB budget")
         with closing(sqlite3.connect(self.path)) as connection, connection:
             if revision is not None:
                 connection.execute(
@@ -48,23 +56,36 @@ class Registry:
                 (json.dumps(state, ensure_ascii=False, allow_nan=False),),
             )
 
-    @lru_cache(maxsize=2)
     def load(self, model_id, version):
-        with closing(sqlite3.connect(self.path)) as connection:
-            row = connection.execute(
-                "SELECT payload, sha256 FROM model_artifacts WHERE model_id = ? AND version = ?",
-                (model_id, version),
-            ).fetchone()
-        if row is None:
-            raise ValueError("Model artifact not found")
-        payload, checksum = row
-        if hashlib.sha256(payload).hexdigest() != checksum:
-            raise ValueError("Model artifact checksum mismatch")
-        return joblib.load(io.BytesIO(payload))
+        """Single-flight deserialization, with at most one cached artifact per registry."""
+        with self._load_lock:
+            key = (model_id, version)
+            if key == self._cached_key:
+                return self._cached_artifact
+            # Drop our old reference before allocating the next checkpoint. Callers
+            # may still own it; service admission bounds those longer-lived uses.
+            self._cached_key = None
+            self._cached_artifact = None
+            with closing(sqlite3.connect(self.path)) as connection:
+                row = connection.execute(
+                    "SELECT payload, sha256 FROM model_artifacts WHERE model_id = ? AND version = ?",
+                    (model_id, version),
+                ).fetchone()
+            if row is None:
+                raise ValueError("Model artifact not found")
+            payload, checksum = row
+            if hashlib.sha256(payload).hexdigest() != checksum:
+                raise ValueError("Model artifact checksum mismatch")
+            artifact = joblib.load(io.BytesIO(payload))
+            self._cached_artifact = artifact
+            self._cached_key = key
+            return artifact
 
 
 def serialize(artifact):
-    buffer = io.BytesIO()
-    joblib.dump(artifact, buffer, compress=3)
-    payload = buffer.getvalue()
+    with io.BytesIO() as buffer:
+        joblib.dump(artifact, buffer, compress=3)
+        if buffer.tell() > MAX_ARTIFACT_BYTES:
+            raise ValueError("Serialized model artifact exceeds the safe SQLite BLOB budget")
+        payload = buffer.getvalue()
     return payload, hashlib.sha256(payload).hexdigest()

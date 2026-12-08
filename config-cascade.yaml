@@ -1,0 +1,11 @@
+monitoring:
+  query: Kubernetes
+  aliases:
+    - K8s
+  source: hacker_news
+pipeline:
+  model_id: null
+  teacher: dataset
+  training_limit: 1803
+snapshot_path: .local-data/data/kubernetes-v2.json
+story_snapshot_path: .local-data/data/kubernetes-stories.json
