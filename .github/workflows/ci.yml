@@ -40,7 +40,7 @@ jobs:
         run: |
           docker compose config --quiet
           docker compose up --build --wait
-      - name: Создать tiny-модели без скачивания весов и выполнить три теста
+      - name: Создать tiny-модели без скачивания весов и выполнить unit-тесты
         run: |
           container=$(docker compose ps -q ml)
           docker cp demo "$container:/app/demo"
@@ -48,7 +48,11 @@ jobs:
           docker cp runtime/storage "$container:/app/runtime/storage"
           docker compose exec -T ml python -c 'import torch; assert torch.version.cuda is None'
           docker compose exec -T ml python /app/demo/ci_fixture.py --models-only /opt/news-models/ci
-          docker compose exec -T -e HOME=/tmp ml python -m unittest discover -s /app/ut -v
+          docker compose exec -T -e HOME=/tmp ml python -m unittest -v \
+            /app/ut/test_storage_sql.py /app/ut/test_story_api.py /app/ut/test_student.py
+          visualization=$(docker compose ps -q visualization)
+          docker cp ut/test_timeline.py "$visualization:/tmp/test_timeline.py"
+          docker compose exec -T visualization python -m unittest -v /tmp/test_timeline.py
       - name: Проверить API на 24 комментариях и 8 story
         run: python demo/e2e.py
       - name: Показать логи при ошибке
