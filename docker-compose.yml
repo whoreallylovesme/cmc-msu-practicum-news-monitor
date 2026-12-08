@@ -19,6 +19,7 @@ services:
     ports:
       - "127.0.0.1:${MONITOR_TEACHER_PORT:-8082}:8000"
     healthcheck: *health
+    restart: unless-stopped
 
   collector:
     build:
@@ -30,6 +31,7 @@ services:
       - ./.local-data/data:/app/.local-data/data:ro
       - ./runtime/collector/config.yaml:/app/runtime/collector/config.yaml:ro
     healthcheck: *health
+    restart: unless-stopped
 
   storage:
     build:
@@ -40,6 +42,7 @@ services:
       - storage-data:/data
       - ./runtime/storage/config.yaml:/app/runtime/storage/config.yaml:ro
     healthcheck: *health
+    restart: unless-stopped
 
   ml:
     build:
@@ -58,6 +61,7 @@ services:
       storage:
         condition: service_healthy
     healthcheck: *health
+    restart: unless-stopped
 
   web_master:
     build:
@@ -81,6 +85,7 @@ services:
       ml:
         condition: service_healthy
     healthcheck: *health
+    restart: unless-stopped
 
   visualization:
     build:
@@ -95,6 +100,7 @@ services:
       web_master:
         condition: service_healthy
     healthcheck: *health
+    restart: unless-stopped
 
 volumes:
   collector-data:

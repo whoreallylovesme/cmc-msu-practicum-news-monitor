@@ -291,7 +291,7 @@ def timeline_figure(points, scale, bucket="week"):
     figure.add_trace(go.Scatter(
         x=dates, y=[row["score"] for row in points], name="Средний балл", mode="lines+markers",
         customdata=dates, hovertext=score_hover, hovertemplate="%{hovertext}<extra></extra>",
-        line=dict(color=ACCENT, width=2.5, shape="linear"), marker=dict(size=6), connectgaps=False,
+        line=dict(color=ACCENT, width=2.5, shape="linear"), marker=dict(size=6), connectgaps=True,
     ), row=1, col=1)
     figure.add_hline(y=(scale["min"] + scale["max"]) / 2, line_dash="dot", line_color="#94a3b8", row=1, col=1)
     figure.add_trace(go.Bar(
