@@ -1,0 +1,75 @@
+{
+  "status": "stopped_at_user_request",
+  "scope": "Research progress, not a new release-quality or final-test claim",
+  "release_choice": "Retain the completely tested joint default and opt-in V2 cascade; do not promote an unfinished V3 pair",
+  "quality_goal_all_27_at_70_met": false,
+  "reference": "Frozen Qwen3.5-9B Teacher silver, not human accuracy",
+  "teacher_revision": "gguf-fbd008d255a970393351950603e60693bc2be607b92f17443b2bb2ec69624cae",
+  "fresh_development_data": {
+    "sha256": "64bdd88177eb3173ed0108ffebb7c23ac763c2b9b10b2f3482cd325d53adcd08",
+    "fit_comments": 3072,
+    "dev_comments": 2000,
+    "fit_stories": 171,
+    "dev_stories": 80,
+    "dev_comment_support": {"negative": 60, "neutral": 93, "positive": 44, "off_topic": 1803},
+    "dev_story_support": {"relevant": 9, "off_topic": 71},
+    "all_teacher_labeling_phases_passed": true,
+    "teacher_children_cleaned_up": true
+  },
+  "best_completed_relevance_by_comment_f1": {
+    "model_id": "MoritzLaurer/deberta-v3-large-zeroshot-v2.0",
+    "revision": "cf44676c28ba7312e5c5f8f8d2c22b3e0c9cdae2",
+    "training": "Independent Gate LoRA, constant learning rate, context input",
+    "epoch": 2,
+    "comment_accuracy": 0.948,
+    "comment_precision": 0.7657142857142857,
+    "comment_recall": 0.6802030456852792,
+    "comment_f1": 0.7204301075268817,
+    "story_accuracy": 0.975,
+    "story_precision": 1.0,
+    "story_recall": 0.7777777777777778,
+    "story_f1": 0.875,
+    "checkpoint_file": "context-epoch-02.joblib",
+    "checkpoint_bytes": 6858095,
+    "checkpoint_sha256": "3e3eda116320ada5d3a7c9a79f9629ff2b5b5a6b423cf0eb1c0b58267cd65069",
+    "checkpoint_preserved_on_research_host": true,
+    "service_deployable": false,
+    "note": "Component F1 ranking only, not selection of a complete pair by all 27 metrics. Epoch 3 has a slightly better minimum relevance component, but lower comment F1."
+  },
+  "earlier_provisional_pair": {
+    "scope": "Old DEV only; different sample from the fresh-development component above",
+    "pairs_evaluated": 168,
+    "metric_count": 27,
+    "passing_count": 12,
+    "minimum_metric": 0.4166666666666667,
+    "relevance_f1": 0.7155963302752294,
+    "conditional_sentiment_macro_f1": 0.7286324786324786,
+    "conditional_items": 39,
+    "teacher_relevant_items": 49,
+    "fixed_teacher_relevant_joint_macro_f1": 0.6380880934519344,
+    "note": "Conditional 72.86% is not a whole-pair success: ten relevant comments were rejected."
+  },
+  "unfinished_runs": {
+    "relevance_current_only": "Stopped after a saved epoch; not reported as a completed run",
+    "fresh_sentiment_runs": "Not started",
+    "remaining_owned_training_or_launcher_processes": 0,
+    "checkpoints_and_failed_partial_receipts_preserved": true
+  },
+  "untouched_final": {
+    "comments": 4000,
+    "comment_threads": 80,
+    "stories": 160,
+    "labels_constructed": false,
+    "used_for_training_or_selection": false,
+    "evaluated": false
+  },
+  "research_backend": {
+    "file": "demo/research/nli_cascade.py",
+    "independent_role_adapters": 2,
+    "shared_frozen_base_when_compatible": true,
+    "tiny_cpu_contract_tests": 23,
+    "tiny_mps_shared_and_separate_predictions_matched": true,
+    "real_model_mac_benchmark_performed": false,
+    "integrated_into_ml_service": false
+  }
+}

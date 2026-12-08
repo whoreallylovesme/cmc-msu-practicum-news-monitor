@@ -92,6 +92,7 @@ jobs:
           docker cp demo/prepare.py "$container:/app/demo/prepare.py"
           docker cp demo/prepare_stories.py "$container:/app/demo/prepare_stories.py"
           docker cp demo/cascade.yaml "$container:/app/demo/cascade.yaml"
+          docker cp demo/research "$container:/app/demo/research"
           docker compose exec -T -e HOME=/tmp ml python -m pip install --no-cache-dir -r /app/runtime/web_master/requirements.txt -r /app/runtime/visualization/requirements.txt
           docker compose exec -T ml python -c 'import torch; assert torch.version.cuda is None, "CI requires the official CPU PyTorch build"'
           docker compose exec -T -e HOME=/tmp ml python -m unittest discover -s /app/ut -v
