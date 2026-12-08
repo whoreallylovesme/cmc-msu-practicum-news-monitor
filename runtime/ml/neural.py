@@ -503,11 +503,12 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
         if max_steps is not None:
             planned_steps = min(planned_steps, max_steps)
         scheduler = None
-        if warmup_ratio:
+        warmup_steps = max(1, round(planned_steps * warmup_ratio)) if warmup_ratio and planned_steps > 1 else 0
+        if warmup_steps:
             from transformers import get_linear_schedule_with_warmup
 
             scheduler = get_linear_schedule_with_warmup(
-                optimizer, max(1, round(planned_steps * warmup_ratio)), planned_steps,
+                optimizer, warmup_steps, planned_steps,
             )
         log_every = int(settings.get("log_every_steps", 50))
         training_started = time.perf_counter()
@@ -569,6 +570,7 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
                          "amp_dtype": amp_dtype, "probability_model": PROBABILITY_MODEL,
                          "training_mode": bundle["training_mode"],
                          "warmup_ratio": float(warmup_ratio),
+                         "warmup_steps": warmup_steps,
                         **balancing,
                         "optimizer": {"name": "AdamW", "state_restored": False,
                                       "learning_rate": learning_rate,
@@ -603,6 +605,7 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
             "warm_started": prior is not None, "base_encoder_frozen": not full,
             "training_mode": bundle["training_mode"],
             "warmup_ratio": float(warmup_ratio),
+            "warmup_steps": warmup_steps,
             "training_method": "Story relevance soft binary Teacher F; comment joint Teacher A-F coarse KL distillation",
             "amp_dtype": amp_dtype, "probability_model": PROBABILITY_MODEL,
             **balancing,

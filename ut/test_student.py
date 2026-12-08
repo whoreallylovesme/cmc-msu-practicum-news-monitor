@@ -206,6 +206,18 @@ class StudentTests(unittest.TestCase):
                 self.config["student_encoder"]["warmup_ratio"] = value
                 self.fit()
 
+    def test_single_step_budget_with_warmup_updates_backbone(self):
+        original = self.roberta_checkpoint()
+        self.config["student_encoder"].update(training_mode="full", warmup_ratio=.1, max_steps=1)
+        artifact, metrics = self.fit()
+        self.assertEqual(metrics["iterations"], 1)
+        self.assertEqual(metrics["warmup_steps"], 0)
+        self.assertEqual(artifact["training"]["warmup_steps"], 0)
+        self.assertFalse(np.array_equal(
+            artifact["state"]["roberta.embeddings.word_embeddings.weight"],
+            original.roberta.embeddings.word_embeddings.weight.detach().numpy(),
+        ))
+
     def test_training_reload_and_incremental_snapshots(self):
         artifact, metrics = self.fit()
         self.assertEqual(metrics["iterations"], 3)
