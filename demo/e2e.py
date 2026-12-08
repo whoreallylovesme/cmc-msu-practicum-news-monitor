@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 from lib.api.client import all_items, assert_status, call, monitoring_options, train_model, wait_job, wait_ready
 from lib.cli.helpers import configure_logging, load_cli_config, write_json
 from lib.config.loader import load_project_config
+from lib.ml.quality import assess
 from lib.ml.fingerprints import label_context_fingerprint as context_fingerprint
 from lib.ml.sentiment import SCORE_MAX, SCORE_MIN
 from runtime.ml.story_data import load_story_snapshot
@@ -243,6 +244,7 @@ def main(argv=None):
                     "mentions": analytics["summary"]["mentions"], "timeline_periods": len(periods),
                     "evidence": len(evidence), "new_text_score": prediction["items"][0]["score"],
                     "comment_holdout": holdout["teacher_silver"], "story_holdout": story_holdout["teacher_silver"],
+                    "quality_targets": assess(holdout["teacher_silver"], story_holdout["teacher_silver"]),
                     "story_inference": len(story_inputs), "incremental": "skipped"})
     proof = {"status": "passed", "dataset": dataset["name"], "entity": entity, "source": "hn_snapshot", "label_source": "dataset",
              "dataset_rows": len(expected), "story_dataset_rows": expected_story_items,

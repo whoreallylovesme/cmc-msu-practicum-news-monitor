@@ -67,3 +67,38 @@ class StudentOptimizerTests(unittest.TestCase):
         self.assertEqual(len(actual), len(named))
         for name, parameter in named:
             self.assertEqual(actual[id(parameter)], 1e-3 if name.startswith("classifier.") else 1e-5)
+
+    def test_split_roberta_groups_use_independent_rates_and_own_every_parameter_once(self):
+        for full in (False, True):
+            with self.subTest(full=full):
+                prefix = "" if full else "base_model.model."
+                classifier = prefix + ("classifier." if full else "classifier.modules_to_save.default.")
+                backbone = ("roberta.encoder.layer.0.attention.self.query.weight" if full else
+                            "base_model.model.roberta.encoder.layer.0.attention.self.query.lora_A.default.weight")
+                names = [classifier + "out_proj.relevance.weight", backbone,
+                         classifier + "dense.weight", classifier + "out_proj.sentiment.bias",
+                         classifier + "out_proj.relevance.bias", classifier + "dense.bias",
+                         classifier + "out_proj.sentiment.weight"]
+                named = [(name, torch.nn.Parameter(torch.ones(2, dtype=torch.float64))) for name in names]
+                groups = neural._optimizer_groups(named, 1e-5, 1e-3, 2e-5, full=full)
+                owners = [id(parameter) for group in groups for parameter in group["params"]]
+                self.assertCountEqual(owners, [id(parameter) for _, parameter in named])
+                self.assertEqual(len(owners), len(set(owners)))
+                rates = {id(parameter): group["lr"] for group in groups for parameter in group["params"]}
+                optimizer = torch.optim.AdamW(groups, weight_decay=0., eps=1e-12)
+                sum(parameter.sum() for _, parameter in named).backward()
+                optimizer.step()
+                for name, parameter in named:
+                    expected = 1e-5 if name == backbone else 1e-3 if ".relevance." in name else 2e-5
+                    self.assertEqual(rates[id(parameter)], expected, name)
+                    torch.testing.assert_close(1 - parameter, torch.full_like(parameter, expected),
+                                               rtol=1e-8, atol=1e-12)
+
+    def test_legacy_roberta_dense_and_deberta_sentiment_use_pretrained_rate(self):
+        names = ["classifier.dense.weight", "classifier.out_proj.weight",
+                 "classifier.sentiment.weight", "classifier.relevance.bias", "pooler.dense.weight"]
+        named = [(name, torch.nn.Parameter(torch.ones(2))) for name in names]
+        groups = neural._optimizer_groups(named, 1e-5, 1e-3, 2e-5, full=True)
+        rates = {id(parameter): group["lr"] for group in groups for parameter in group["params"]}
+        for (_, parameter), expected in zip(named, (2e-5, 1e-3, 2e-5, 1e-3, 2e-5), strict=True):
+            self.assertEqual(rates[id(parameter)], expected)

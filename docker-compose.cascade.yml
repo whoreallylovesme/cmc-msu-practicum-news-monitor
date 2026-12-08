@@ -1,0 +1,21 @@
+services:
+  collector:
+    volumes:
+      - ./config-cascade.yaml:/app/config.yaml:ro
+
+  storage:
+    volumes:
+      - ./config-cascade.yaml:/app/config.yaml:ro
+
+  ml:
+    volumes:
+      - ./config-cascade.yaml:/app/config.yaml:ro
+      - ./runtime/ml/cascade.yaml:/app/runtime/ml/config.yaml:ro
+
+  web_master:
+    volumes:
+      - ./config-cascade.yaml:/app/config.yaml:ro
+
+  visualization:
+    volumes:
+      - ./config-cascade.yaml:/app/config.yaml:ro

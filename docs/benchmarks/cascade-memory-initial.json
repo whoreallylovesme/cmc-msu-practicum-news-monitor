@@ -1,0 +1,48 @@
+{
+  "status": "passed",
+  "scope": "Initial ModernBERT+ABSA pair, five-service Linux CPU inference probe; NOT a Mac benchmark or quality evaluation",
+  "models": {
+    "relevance": {
+      "model_id": "MoritzLaurer/ModernBERT-base-zeroshot-v2.0",
+      "revision": "d421c4545a438fd006fb43f8b981c5d908faa1e1",
+      "dtype": "float32",
+      "training_mode": "lora",
+      "selected_fit_epoch": 1
+    },
+    "sentiment": {
+      "model_id": "yangheng/deberta-v3-base-absa-v1.1",
+      "revision": "10c9dff335a44073e1352360c3a7bc54dc58eb01",
+      "dtype": "float32",
+      "training_mode": "full",
+      "selected_fit_epoch": 8
+    }
+  },
+  "batch_size": 4,
+  "max_length": 512,
+  "threads": 4,
+  "input_scope": "Eight longest fit-only comments; no final inputs, labels or quality metrics",
+  "memory": {
+    "sample_seconds": 0.2,
+    "samples": 199,
+    "aggregate_peak_rss_bytes": 3985686528,
+    "per_service_peak_rss_bytes": {
+      "collector": 51961856,
+      "storage": 49127424,
+      "ml": 3732287488,
+      "web_master": 64536576,
+      "visualization": 89124864
+    },
+    "aggregate_budget_bytes": 12884901888,
+    "budget_exceeded": false
+  },
+  "elapsed_seconds": 39.39705637097359,
+  "artifact_sha256": "fd121e4b329ead7e0fa652e0ec4538f5b8c9d2c5ddfe6246844b9ddbe5f71264",
+  "registry_database_bytes": 621727744,
+  "teacher_launched": false,
+  "limitations": [
+    "Serving only, not the entire training or serialization peak",
+    "Linux RSS, not an Apple MPS or Docker VM benchmark",
+    "OS and Docker VM overhead are not included",
+    "Simultaneous aggregate peak is not the sum of independent service peaks"
+  ]
+}

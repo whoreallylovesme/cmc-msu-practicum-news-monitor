@@ -1,0 +1,18 @@
+# Experimental only. Native runs also need MONITORING_CONFIG and ML_CONFIG
+# set to the absolute paths of config-cascade.yaml and runtime/ml/cascade.yaml.
+with_teacher: false
+ports:
+  api: 8081
+  ui: 8080
+  teacher: 8082
+native:
+  base_port: 8200
+  data_dir: .local-data/demo-cascade
+check:
+  url: http://127.0.0.1:8081
+  ui_url: http://127.0.0.1:8080
+  entity: null
+  pages: 101
+  batch_size: 100
+  training_limit: null
+  timeout: 21600

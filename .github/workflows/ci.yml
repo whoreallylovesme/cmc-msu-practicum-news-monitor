@@ -1,4 +1,4 @@
-name: Проверка демонстрации
+name: Проверка экспериментального каскада
 
 on:
   push:
@@ -19,8 +19,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      COMPOSE_PROJECT_NAME: hn-ci-kubernetes
-      COMPOSE_FILE: docker-compose.yml
+      COMPOSE_PROJECT_NAME: hn-ci-cascade
+      COMPOSE_FILE: docker-compose.yml:docker-compose.cascade.yml
+      MONITORING_CONFIG: ${{ github.workspace }}/config-cascade.yaml
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,12 +39,21 @@ jobs:
           import yaml
 
           temporary = Path(os.environ["RUNNER_TEMP"])
-          config = yaml.safe_load(Path("runtime/ml/config.yaml").read_text())
-          config["student_encoder"].update(
-              device="cpu", dtype="float32", threads=2, batch_size=8,
-              max_length=32, epochs=1, incremental_epochs=1,
-              gradient_accumulation=1, max_steps=2,
-          )
+          default_project = yaml.safe_load(Path("config.yaml").read_text())
+          default_model = yaml.safe_load(Path("runtime/ml/config.yaml").read_text())
+          assert default_project["snapshot_path"] == "demo/data/kubernetes.json"
+          assert default_project["pipeline"]["training_limit"] == 1200
+          assert default_model.get("architecture", "joint") == "joint"
+          assert "student_encoder" in default_model
+          assert "student_relevance" not in default_model and "student_sentiment" not in default_model
+          config = yaml.safe_load(Path("runtime/ml/cascade.yaml").read_text())
+          for key in ("student_encoder", "student_relevance", "student_sentiment"):
+              if key in config:
+                  config[key].update(
+                      device="cpu", dtype="float32", threads=2, batch_size=8,
+                      max_length=32, epochs=1, incremental_epochs=1,
+                      gradient_accumulation=1, max_steps=2, amp_dtype=None,
+                  )
           model_config = temporary / "ml-ci.yaml"
           model_config.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
           override = {"services": {"ml": {
@@ -54,8 +64,8 @@ jobs:
           }}}
           (temporary / "compose-ci.yaml").write_text(yaml.safe_dump(override), encoding="utf-8")
           with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as environment:
-              environment.write(f"COMPOSE_FILE=docker-compose.yml:{temporary / 'compose-ci.yaml'}\n")
-          demo = yaml.safe_load(Path("demo/kubernetes.yaml").read_text())
+              environment.write(f"COMPOSE_FILE=docker-compose.yml:docker-compose.cascade.yml:{temporary / 'compose-ci.yaml'}\n")
+          demo = yaml.safe_load(Path("demo/cascade.yaml").read_text())
           demo["check"]["timeout"] = 4800
           (temporary / "demo-ci.yaml").write_text(yaml.safe_dump(demo), encoding="utf-8")
           PY
@@ -67,6 +77,11 @@ jobs:
         run: |
           container=$(docker compose ps -q ml)
           docker cp ut "$container:/app/ut"
+          docker cp .github "$container:/app/.github"
+          docker cp docs "$container:/app/docs"
+          docker cp config-cascade.yaml "$container:/app/config-cascade.yaml"
+          docker cp docker-compose.yml "$container:/app/docker-compose.yml"
+          docker cp docker-compose.cascade.yml "$container:/app/docker-compose.cascade.yml"
           docker cp runtime/storage "$container:/app/runtime/storage"
           docker cp runtime/collector "$container:/app/runtime/collector"
           docker cp runtime/prompts "$container:/app/runtime/prompts"
@@ -76,13 +91,14 @@ jobs:
           docker cp demo/e2e.py "$container:/app/demo/e2e.py"
           docker cp demo/prepare.py "$container:/app/demo/prepare.py"
           docker cp demo/prepare_stories.py "$container:/app/demo/prepare_stories.py"
+          docker cp demo/cascade.yaml "$container:/app/demo/cascade.yaml"
           docker compose exec -T -e HOME=/tmp ml python -m pip install --no-cache-dir -r /app/runtime/web_master/requirements.txt -r /app/runtime/visualization/requirements.txt
           docker compose exec -T ml python -c 'import torch; assert torch.version.cuda is None, "CI requires the official CPU PyTorch build"'
           docker compose exec -T -e HOME=/tmp ml python -m unittest discover -s /app/ut -v
       - name: Проверить весь размеченный снимок через API
         run: |
           set -o pipefail
-          python demo/e2e.py --config "$RUNNER_TEMP/demo-ci.yaml" | tee "$RUNNER_TEMP/e2e-kubernetes.json"
+          python demo/e2e.py --config "$RUNNER_TEMP/demo-ci.yaml" | tee "$RUNNER_TEMP/e2e-cascade.json"
       - name: Проверить кэш ученика и отсутствие загрузки GGUF-учителя
         run: |
           docker compose exec -T ml python - <<'PY'

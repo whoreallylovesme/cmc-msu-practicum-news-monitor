@@ -1,0 +1,240 @@
+{
+  "status": "passed",
+  "dataset": "kubernetes-v2",
+  "entity": "Kubernetes",
+  "source": "hn_snapshot",
+  "label_source": "dataset",
+  "dataset_rows": 1803,
+  "story_dataset_rows": 146,
+  "label_sources": {
+    "gguf-fbd008d255a970393351950603e60693bc2be607b92f17443b2bb2ec69624cae": 1803
+  },
+  "labels": {
+    "F": 1232,
+    "B": 126,
+    "A": 6,
+    "D": 107,
+    "C": 332
+  },
+  "reference_kind": "prelabelled silver dataset; not independent human gold",
+  "imported": 1803,
+  "import_batches": 19,
+  "unique_stored_ids": 1803,
+  "anonymous_HTTP": 401,
+  "viewer_write_HTTP": 403,
+  "models": [
+    {
+      "kind": "encoder",
+      "model_id": "c1df55b41d2f49df8b9c65e601aa6b63",
+      "version": 1,
+      "dataset_labels": 1803,
+      "story_dataset_labels": 141,
+      "story_excluded": 5,
+      "teacher_inference_items": 0,
+      "scored": 1803,
+      "mentions": 646,
+      "timeline_periods": 18,
+      "evidence": 1803,
+      "new_text_score": 0.5742477792628682,
+      "comment_holdout": {
+        "items": 504,
+        "task": "three-polarities-and-relevance",
+        "score_scale": [
+          0,
+          1
+        ],
+        "class_accuracy": 0.7043650793650794,
+        "class_macro_f1": 0.5075985069258158,
+        "present_class_macro_f1": 0.5075985069258158,
+        "confusion_matrix": [
+          [
+            19,
+            13,
+            1,
+            8
+          ],
+          [
+            15,
+            48,
+            12,
+            11
+          ],
+          [
+            9,
+            15,
+            10,
+            3
+          ],
+          [
+            17,
+            41,
+            4,
+            278
+          ]
+        ],
+        "confusion_matrix_labels": [
+          "negative",
+          "neutral",
+          "positive",
+          "off-topic"
+        ],
+        "confusion_matrix_axes": {
+          "rows": "expected",
+          "columns": "predicted"
+        },
+        "per_class": {
+          "negative": {
+            "precision": 0.31666666666666665,
+            "recall": 0.4634146341463415,
+            "f1-score": 0.37623762376237624,
+            "support": 41.0
+          },
+          "neutral": {
+            "precision": 0.41025641025641024,
+            "recall": 0.5581395348837209,
+            "f1-score": 0.4729064039408867,
+            "support": 86.0
+          },
+          "positive": {
+            "precision": 0.37037037037037035,
+            "recall": 0.2702702702702703,
+            "f1-score": 0.3125,
+            "support": 37.0
+          },
+          "off-topic": {
+            "precision": 0.9266666666666666,
+            "recall": 0.8176470588235294,
+            "f1-score": 0.86875,
+            "support": 340.0
+          },
+          "accuracy": 0.7043650793650794,
+          "macro avg": {
+            "precision": 0.5059900284900285,
+            "recall": 0.5273678745309656,
+            "f1-score": 0.5075985069258158,
+            "support": 504.0
+          },
+          "weighted avg": {
+            "precision": 0.7480868154479265,
+            "recall": 0.7043650793650794,
+            "f1-score": 0.7203039549864557,
+            "support": 504.0
+          }
+        },
+        "relevance_accuracy": 0.8333333333333334,
+        "relevance_precision": 0.696078431372549,
+        "relevance_recall": 0.8658536585365854,
+        "relevance_f1": 0.7717391304347826,
+        "relevance_macro_f1": 0.8202445652173913,
+        "sentiment_polarity_accuracy": 0.5422535211267606,
+        "sentiment_polarity_macro_f1": 0.4955462607954766,
+        "sentiment_items": 142,
+        "gold_relevant_joint_polarity_accuracy": 0.4695121951219512,
+        "gold_relevant_joint_polarity_macro_f1": 0.4594356261022927,
+        "score_mae": 0.26063008195973775,
+        "scored_items": 142,
+        "unscored_relevant_items": 22,
+        "score_mae_scope": "Accepted true relevant comments; rejected comments remain classification errors",
+        "reference": "Teacher silver labels from coarse A+B/C/D+E/F decisions, not human gold"
+      },
+      "story_holdout": {
+        "items": 27,
+        "relevance_accuracy": 0.8888888888888888,
+        "relevance_precision": 1.0,
+        "relevance_recall": 0.25,
+        "relevance_f1": 0.4,
+        "relevance_macro_f1": 0.6693877551020408,
+        "confusion_matrix": [
+          [
+            23,
+            0
+          ],
+          [
+            3,
+            1
+          ]
+        ],
+        "confusion_matrix_labels": [
+          "off-topic",
+          "relevant"
+        ],
+        "confusion_matrix_axes": {
+          "rows": "Teacher silver",
+          "columns": "Student"
+        },
+        "teacher_class_counts": {
+          "off-topic": 23,
+          "relevant": 4
+        },
+        "reference": "Teacher silver relevance from A-E versus F, not human gold"
+      },
+      "quality_targets": {
+        "reference": "Teacher silver agreement, not human accuracy",
+        "target": 0.7,
+        "metric_count": 27,
+        "passing_count": 10,
+        "all_targets_met": false,
+        "minimum_metric": 0.25,
+        "metrics": {
+          "class_accuracy": 0.7043650793650794,
+          "class_macro_f1": 0.5075985069258158,
+          "relevance_accuracy": 0.8333333333333334,
+          "relevance_precision": 0.696078431372549,
+          "relevance_recall": 0.8658536585365854,
+          "relevance_f1": 0.7717391304347826,
+          "relevance_macro_f1": 0.8202445652173913,
+          "sentiment_polarity_accuracy": 0.5422535211267606,
+          "sentiment_polarity_macro_f1": 0.4955462607954766,
+          "gold_relevant_joint_polarity_accuracy": 0.4695121951219512,
+          "gold_relevant_joint_polarity_macro_f1": 0.4594356261022927,
+          "story_relevance_accuracy": 0.8888888888888888,
+          "story_relevance_precision": 1.0,
+          "story_relevance_recall": 0.25,
+          "story_relevance_f1": 0.4,
+          "negative_precision": 0.31666666666666665,
+          "negative_recall": 0.4634146341463415,
+          "negative_f1-score": 0.37623762376237624,
+          "neutral_precision": 0.41025641025641024,
+          "neutral_recall": 0.5581395348837209,
+          "neutral_f1-score": 0.4729064039408867,
+          "positive_precision": 0.37037037037037035,
+          "positive_recall": 0.2702702702702703,
+          "positive_f1-score": 0.3125,
+          "off-topic_precision": 0.9266666666666666,
+          "off-topic_recall": 0.8176470588235294,
+          "off-topic_f1-score": 0.86875
+        },
+        "failing_metrics": {
+          "class_macro_f1": 0.5075985069258158,
+          "relevance_precision": 0.696078431372549,
+          "sentiment_polarity_accuracy": 0.5422535211267606,
+          "sentiment_polarity_macro_f1": 0.4955462607954766,
+          "gold_relevant_joint_polarity_accuracy": 0.4695121951219512,
+          "gold_relevant_joint_polarity_macro_f1": 0.4594356261022927,
+          "story_relevance_recall": 0.25,
+          "story_relevance_f1": 0.4,
+          "negative_precision": 0.31666666666666665,
+          "negative_recall": 0.4634146341463415,
+          "negative_f1-score": 0.37623762376237624,
+          "neutral_precision": 0.41025641025641024,
+          "neutral_recall": 0.5581395348837209,
+          "neutral_f1-score": 0.4729064039408867,
+          "positive_precision": 0.37037037037037035,
+          "positive_recall": 0.2702702702702703,
+          "positive_f1-score": 0.3125
+        },
+        "missing_or_invalid_metrics": [],
+        "comment_items": 504,
+        "story_items": 27,
+        "comment_class_support": {
+          "negative": 41.0,
+          "neutral": 86.0,
+          "positive": 37.0,
+          "off-topic": 340.0
+        }
+      },
+      "story_inference": 2,
+      "incremental": "skipped"
+    }
+  ]
+}

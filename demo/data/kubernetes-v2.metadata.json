@@ -1,0 +1,63 @@
+{
+  "reference_complete": true,
+  "teacher_revision": "gguf-fbd008d255a970393351950603e60693bc2be607b92f17443b2bb2ec69624cae",
+  "reference": "Model-generated silver, not human gold; changed Teacher is not directly comparable.",
+  "original_comment_sha256": "e6304e68cf41036de38fa69655d49ced2b7e5af1484e2e8c148ed3a67db094b2",
+  "original_story_sha256": "8cb88119bf7b91f56b50ad44ba5b999361062c83c9e9197e21875c7757651c94",
+  "sha256": "ef3b56798b38e3313cf4c76e0e4b5e37aecaf920132b2f062bc87fb7302694e1",
+  "story_sha256": "8cb88119bf7b91f56b50ad44ba5b999361062c83c9e9197e21875c7757651c94",
+  "comment_count": 1803,
+  "original_comment_count": 1200,
+  "extra_fit_only_count": 603,
+  "fit_count": 1072,
+  "dev_count": 227,
+  "final_comment_count": 504,
+  "story_count": 146,
+  "class_counts": {
+    "F": 1232,
+    "B": 126,
+    "A": 6,
+    "D": 107,
+    "C": 332
+  },
+  "label_sources": {
+    "gguf-fbd008d255a970393351950603e60693bc2be607b92f17443b2bb2ec69624cae": 1803
+  },
+  "labeling_runs": [
+    {
+      "kind": "comment",
+      "revision": "gguf-fbd008d255a970393351950603e60693bc2be607b92f17443b2bb2ec69624cae",
+      "model_name": "Qwen/Qwen3.5-9B",
+      "model_sha256": "91898433cf5ce0a8f45516a4cc3e9343b6e01d052d01f684309098c66a326c59",
+      "model_revision": "c202236235762e1c871ad0ccb60c8ee5ba337b9a",
+      "source_items_sha256": "bc1b7361fbad7512ce0d385bbaa0ff2092e3326507626d04bc98350388dd788d",
+      "output_items_sha256": "f0f3d79321c3e7f7d8088fc5992da11c270a07a60b73812b1ef944570ef3aff6",
+      "output_count": 696
+    },
+    {
+      "kind": "comment",
+      "revision": "gguf-fbd008d255a970393351950603e60693bc2be607b92f17443b2bb2ec69624cae",
+      "model_name": "Qwen/Qwen3.5-9B",
+      "model_sha256": "91898433cf5ce0a8f45516a4cc3e9343b6e01d052d01f684309098c66a326c59",
+      "model_revision": "c202236235762e1c871ad0ccb60c8ee5ba337b9a",
+      "source_items_sha256": "2f935cbcde43babef80d80069855a60d53217a8db86b1202f8e41af632ba35f4",
+      "output_items_sha256": "5c931b6d46370fcd1f64c542580bae77546a58909327a1282ad550da3998d966",
+      "output_count": 603
+    },
+    {
+      "kind": "comment",
+      "revision": "gguf-fbd008d255a970393351950603e60693bc2be607b92f17443b2bb2ec69624cae",
+      "model_name": "Qwen/Qwen3.5-9B",
+      "model_sha256": "91898433cf5ce0a8f45516a4cc3e9343b6e01d052d01f684309098c66a326c59",
+      "model_revision": "c202236235762e1c871ad0ccb60c8ee5ba337b9a",
+      "source_items_sha256": "4a320a742bcc27b1b464d3c5b0085b6ba1529b204807100497096dacaa0e2173",
+      "output_items_sha256": "2069fb318c66f42e17bbebc9c044af904c142e5e50973ef222be8af642b99e9a",
+      "output_count": 504
+    }
+  ],
+  "story_reference_unchanged": true,
+  "story_label_sources": {
+    "gguf-a21ced01b793aab9815122ee144f428205e6f73eed824dd17bb6512a819a744d": 146
+  },
+  "final_policy": "New comment final reference labels constructed only after Student selection freeze; the original story reference is unchanged unless explicitly supplied."
+}

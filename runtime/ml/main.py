@@ -8,9 +8,12 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
 from typing import List, Literal, Optional
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import requests
@@ -49,6 +52,10 @@ DATA = Path(os.environ.get("MONITOR_DATA_DIR", CONFIG["data_dir"]))
 DATA.mkdir(parents=True, exist_ok=True)
 REGISTRY = Registry(DATA / "model-registry.sqlite3")
 LOCK = threading.RLock()
+# Acquire admission before state/cache/backend locks, never while holding LOCK.
+# Release LOCK before deserialization or neural.MODEL_LOCK; metadata only needs LOCK.
+# HTTP work fails fast when busy; only the dedicated training worker may wait.
+HEAVY_LOCK = threading.RLock()
 WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="training")
 STATE = REGISTRY.state()
 
@@ -145,14 +152,40 @@ def model_locked(model_id):
     return model
 
 
+def version_record_locked(model_id, version):
+    model = model_locked(model_id)
+    selected = model["version"] if version is None else version
+    if selected is None:
+        raise HTTPException(409, "Model has no trained version")
+    record = next((entry for entry in model["versions"] if entry["version"] == selected), None)
+    if record is None:
+        raise HTTPException(404, "Model version not found")
+    return record
+
+
+@contextmanager
+def heavy_admission(*, wait=False):
+    if not HEAVY_LOCK.acquire(blocking=wait):
+        raise HTTPException(503, "Model service is busy; retry later", headers={"Retry-After": "1"})
+    try:
+        yield
+    finally:
+        HEAVY_LOCK.release()
+
+
+def heavy_operation(*, wait=False):
+    def decorate(function):
+        @wraps(function)
+        def admitted(*args, **kwargs):
+            with heavy_admission(wait=wait):
+                return function(*args, **kwargs)
+        return admitted
+    return decorate
+
+
 def load_artifact(model_id, version):
     with LOCK:
-        model = model_locked(model_id)
-        selected = model["version"] if version is None else version
-        if selected is None:
-            raise HTTPException(409, "Model has no trained version")
-        if not any(entry["version"] == selected for entry in model["versions"]):
-            raise HTTPException(404, "Model version not found")
+        selected = version_record_locked(model_id, version)["version"]
     try:
         return REGISTRY.load(model_id, selected), selected
     except (OSError, ValueError, sqlite3.Error) as error:
@@ -170,6 +203,102 @@ def entity_aliases(entity):
     monitoring = CONFIG["monitoring"]
     aliases = monitoring["aliases"] if entity.casefold() == monitoring["query"].casefold() else []
     return aliases
+
+
+def encoder_metadata(encoder):
+    """Describe pinned sources without preparing assets or inspecting model state."""
+    weights = encoder.get("model_weights")
+    if weights is None:
+        files = encoder.get("files", {})
+        weights = next((files[name] for name in ("model.safetensors", "pytorch_model.bin")
+                        if name in files), {})
+    source = {key: weights[key] for key in ("path", "is_local", "sha256", "size_bytes") if key in weights}
+    location = urlsplit(str(source.get("path", "")))
+    parts = location.path.strip("/").split("/")
+    model_id = revision = None
+    if not source.get("is_local") and location.hostname in {"huggingface.co", "hf.co"} and "resolve" in parts:
+        index = parts.index("resolve")
+        if index > 0 and len(parts) > index + 2:
+            model_id, revision = "/".join(parts[:index]), parts[index + 1]
+    suffix = Path(location.path).suffix.lower()
+    return {
+        "model_id": model_id,
+        "model_revision": revision,
+        "weights_format": {".safetensors": "safetensors", ".bin": "pytorch_bin"}.get(suffix),
+        "model_weights": source,
+        "training_mode": encoder.get("training_mode"),
+        "input_order": encoder.get("input_order"),
+    }
+
+
+def artifact_metadata(artifact, optimization=None):
+    """Keep summaries JSON-sized: never copy state arrays or load an encoder."""
+    optimization = optimization or {}
+    metadata = {key: artifact.get(key) for key in (
+        "kind", "format_version", "input_format", "probability_model", "decision_rule", "score_statistic",
+    )}
+    metadata.update(source="artifact", architecture=artifact.get("architecture", "joint"))
+    if metadata["architecture"] == "cascade":
+        metadata["roles"] = {}
+        for name, role in artifact["roles"].items():
+            training = optimization.get("roles", {}).get(name, role.get("optimization", {}))
+            metadata["roles"][name] = {
+                "role": role["role"],
+                "kind": role["kind"],
+                "format_version": role["format_version"],
+                "input_format": role["input_format"],
+                "labels": list(role["labels"]),
+                "training_method": training.get("training_method"),
+                "encoder": encoder_metadata(role["encoder"]),
+            }
+    else:
+        metadata["encoder"] = encoder_metadata(artifact["encoder"])
+        metadata["training_method"] = optimization.get(
+            "training_method", artifact.get("training", {}).get("training_method"),
+        )
+    return metadata
+
+
+def configured_metadata(config):
+    """Untrained models expose configuration, never pretend it is a trained revision."""
+    import neural
+
+    architecture = config.get("architecture", "joint")
+    if architecture == "cascade":
+        import cascade as backend
+
+        roles = {}
+        for name, labels in backend.LABELS.items():
+            settings = config["student_" + name]
+            roles[name] = {
+                "role": name, "kind": "encoder",
+                "format_version": backend.FORMAT_VERSION, "input_format": backend.INPUT_FORMAT,
+                "labels": labels,
+                "encoder": {
+                    **settings,
+                    "training_mode": settings.get("training_mode", "lora" if name == "relevance" else "full"),
+                    "input_order": settings.get("input_order", "document_target"),
+                },
+            }
+        artifact = {"roles": roles}
+    else:
+        if architecture != "joint":
+            raise ValueError("Student architecture must be joint or cascade")
+        backend = neural
+
+        settings = config["student_encoder"]
+        artifact = {"encoder": {
+            **settings, "training_mode": settings.get("training_mode", "lora"),
+            "input_order": settings.get("input_order", "target_document"),
+        }}
+    artifact.update(
+        architecture=architecture, kind="encoder", format_version=backend.FORMAT_VERSION,
+        input_format=backend.INPUT_FORMAT, probability_model=neural.PROBABILITY_MODEL,
+        score_statistic=config.get("score_statistic", "mean"),
+    )
+    metadata = artifact_metadata(artifact)
+    metadata["source"] = "configuration"
+    return metadata
 
 
 def labels_from_service(session, job_id, entity, items, service):
@@ -291,6 +420,7 @@ def eligible_comments(session, teacher, entity, snapshot, service=None):
         yield item
 
 
+@heavy_operation(wait=True)
 def train_job(job_id):
     with LOCK:
         job = STATE["jobs"][job_id]
@@ -382,6 +512,7 @@ def train_job(job_id):
         }
 
         payload, checksum = serialize(artifact)
+        metadata = artifact_metadata(artifact, optimization)
         record = {
             "version": version,
             "teacher": teacher,
@@ -399,6 +530,7 @@ def train_job(job_id):
             "artifact_bytes": len(payload),
             "artifact_sha256": checksum,
             "score_statistic": artifact.get("score_statistic", "mean"),
+            "metadata": metadata,
         }
         with LOCK:
             updated_model = {
@@ -411,6 +543,8 @@ def train_job(job_id):
                 "updated_at": timestamp(),
                 "last_error": None,
                 "score_statistic": artifact.get("score_statistic", "mean"),
+                "architecture": metadata["architecture"],
+                "metadata": metadata,
                 "versions": [*model["versions"], record],
             }
             updated_job = {
@@ -452,6 +586,8 @@ def create_model(payload: CreateModel):
         "id": uuid4().hex,
         "entity": entity,
         "kind": "encoder",
+        "architecture": CONFIG.get("architecture", "joint"),
+        "metadata": configured_metadata(CONFIG),
         "status": "new",
         "version": None,
         "teacher": None,
@@ -523,6 +659,7 @@ def job_status(job_id: str):
 
 
 @app.post("/models/{model_id}/predict")
+@heavy_operation()
 def predict(model_id: str, payload: Inference):
     artifact, version = load_artifact(model_id, payload.version)
     return {
@@ -533,6 +670,7 @@ def predict(model_id: str, payload: Inference):
 
 
 @app.post("/models/{model_id}/predict/stories")
+@heavy_operation()
 def predict_stories(model_id: str, payload: StoryInference):
     artifact, version = load_artifact(model_id, payload.version)
     items = [{
@@ -548,12 +686,13 @@ def predict_stories(model_id: str, payload: StoryInference):
 
 @app.post("/models/{model_id}/validate")
 def validate(model_id: str, payload: Optional[Validation] = None):
-    artifact, version = load_artifact(model_id, payload.version if payload else None)
     if payload is None or payload.items is None:
         with LOCK:
-            record = next(entry for entry in model_locked(model_id)["versions"] if entry["version"] == version)
-        return {"model_id": model_id, "version": version, "metrics": record["metrics"]["holdout"]}
-    items = [item.model_dump() for item in payload.items]
-    if not items or not any(item["human_label"] is not None for item in items):
-        raise HTTPException(422, "Validation items require human_label")
-    return {"model_id": model_id, "version": version, "metrics": student.evaluate(artifact, items)}
+            record = version_record_locked(model_id, payload.version if payload else None)
+            return {"model_id": model_id, "version": record["version"], "metrics": record["metrics"]["holdout"]}
+    with heavy_admission():
+        artifact, version = load_artifact(model_id, payload.version)
+        items = [item.model_dump() for item in payload.items]
+        if not items or not any(item["human_label"] is not None for item in items):
+            raise HTTPException(422, "Validation items require human_label")
+        return {"model_id": model_id, "version": version, "metrics": student.evaluate(artifact, items)}

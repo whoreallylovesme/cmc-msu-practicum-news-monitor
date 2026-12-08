@@ -1,0 +1,244 @@
+{
+  "status": "evaluated",
+  "baseline_model_id": "741b159739e2428f84d8f3cdf42aca29",
+  "version": 1,
+  "baseline_retrained": false,
+  "baseline_predictions_changed": false,
+  "reference": "Upgraded comment Teacher silver; same504 inputs, not human gold.",
+  "teacher_revision": "gguf-fbd008d255a970393351950603e60693bc2be607b92f17443b2bb2ec69624cae",
+  "snapshot_sha256": "ef3b56798b38e3313cf4c76e0e4b5e37aecaf920132b2f062bc87fb7302694e1",
+  "comment": {
+    "items": 504,
+    "task": "three-polarities-and-relevance",
+    "score_scale": [
+      0,
+      1
+    ],
+    "class_accuracy": 0.6011904761904762,
+    "class_macro_f1": 0.463870295867446,
+    "present_class_macro_f1": 0.463870295867446,
+    "confusion_matrix": [
+      [
+        32,
+        1,
+        8,
+        0
+      ],
+      [
+        36,
+        25,
+        25,
+        0
+      ],
+      [
+        16,
+        0,
+        21,
+        0
+      ],
+      [
+        60,
+        28,
+        27,
+        225
+      ]
+    ],
+    "confusion_matrix_labels": [
+      "negative",
+      "neutral",
+      "positive",
+      "off-topic"
+    ],
+    "confusion_matrix_axes": {
+      "rows": "expected",
+      "columns": "predicted"
+    },
+    "per_class": {
+      "negative": {
+        "precision": 0.2222222222222222,
+        "recall": 0.7804878048780488,
+        "f1-score": 0.34594594594594597,
+        "support": 41.0
+      },
+      "neutral": {
+        "precision": 0.46296296296296297,
+        "recall": 0.29069767441860467,
+        "f1-score": 0.35714285714285715,
+        "support": 86.0
+      },
+      "positive": {
+        "precision": 0.25925925925925924,
+        "recall": 0.5675675675675675,
+        "f1-score": 0.3559322033898305,
+        "support": 37.0
+      },
+      "off-topic": {
+        "precision": 1.0,
+        "recall": 0.6617647058823529,
+        "f1-score": 0.7964601769911505,
+        "support": 340.0
+      },
+      "accuracy": 0.6011904761904762,
+      "macro avg": {
+        "precision": 0.4861111111111111,
+        "recall": 0.5751294381866435,
+        "f1-score": 0.463870295867446,
+        "support": 504.0
+      },
+      "weighted avg": {
+        "precision": 0.7907113462669019,
+        "recall": 0.6011904761904762,
+        "f1-score": 0.6525079785723896,
+        "support": 504.0
+      }
+    },
+    "relevance_accuracy": 0.7718253968253969,
+    "relevance_precision": 0.5878136200716846,
+    "relevance_recall": 1.0,
+    "relevance_f1": 0.7404063205417607,
+    "relevance_macro_f1": 0.7684332487664556,
+    "sentiment_polarity_accuracy": 0.47560975609756095,
+    "sentiment_polarity_macro_f1": 0.47332234432234427,
+    "sentiment_items": 164,
+    "gold_relevant_joint_polarity_accuracy": 0.47560975609756095,
+    "gold_relevant_joint_polarity_macro_f1": 0.47332234432234427,
+    "score_mae": 0.31441095002454733,
+    "scored_items": 164,
+    "unscored_relevant_items": 0,
+    "score_mae_scope": "Accepted true relevant comments; rejected comments remain classification errors"
+  },
+  "original_comment_reference_metrics": {
+    "items": 504,
+    "task": "three-polarities-and-relevance",
+    "score_scale": [
+      0,
+      1
+    ],
+    "class_accuracy": 0.7440476190476191,
+    "class_macro_f1": 0.6647202211431628,
+    "present_class_macro_f1": 0.6647202211431628,
+    "confusion_matrix": [
+      [
+        102,
+        15,
+        13,
+        12
+      ],
+      [
+        10,
+        26,
+        11,
+        13
+      ],
+      [
+        18,
+        9,
+        47,
+        0
+      ],
+      [
+        14,
+        4,
+        10,
+        200
+      ]
+    ],
+    "confusion_matrix_labels": [
+      "negative",
+      "neutral",
+      "positive",
+      "off-topic"
+    ],
+    "confusion_matrix_axes": {
+      "rows": "expected",
+      "columns": "predicted"
+    },
+    "per_class": {
+      "negative": {
+        "precision": 0.7083333333333334,
+        "recall": 0.7183098591549296,
+        "f1-score": 0.7132867132867133,
+        "support": 142.0
+      },
+      "neutral": {
+        "precision": 0.48148148148148145,
+        "recall": 0.43333333333333335,
+        "f1-score": 0.45614035087719296,
+        "support": 60.0
+      },
+      "positive": {
+        "precision": 0.5802469135802469,
+        "recall": 0.6351351351351351,
+        "f1-score": 0.6064516129032258,
+        "support": 74.0
+      },
+      "off-topic": {
+        "precision": 0.8888888888888888,
+        "recall": 0.8771929824561403,
+        "f1-score": 0.8830022075055187,
+        "support": 228.0
+      },
+      "accuracy": 0.7440476190476191,
+      "macro avg": {
+        "precision": 0.6647376543209876,
+        "recall": 0.6659928275198846,
+        "f1-score": 0.6647202211431628,
+        "support": 504.0
+      },
+      "weighted avg": {
+        "precision": 0.74420071526553,
+        "recall": 0.7440476190476191,
+        "f1-score": 0.7437640019949243,
+        "support": 504.0
+      }
+    },
+    "relevance_accuracy": 0.8948412698412699,
+    "relevance_precision": 0.899641577060932,
+    "relevance_recall": 0.9094202898550725,
+    "relevance_f1": 0.9045045045045045,
+    "relevance_macro_f1": 0.8937533560050116,
+    "sentiment_polarity_accuracy": 0.6972111553784861,
+    "sentiment_polarity_macro_f1": 0.6563245736370514,
+    "sentiment_items": 251,
+    "gold_relevant_joint_polarity_accuracy": 0.6340579710144928,
+    "gold_relevant_joint_polarity_macro_f1": 0.623667711598746,
+    "score_mae": 0.23669036262371515,
+    "scored_items": 251,
+    "unscored_relevant_items": 25,
+    "score_mae_scope": "Accepted true relevant comments; rejected comments remain classification errors",
+    "reference": "Teacher silver labels from coarse A+B/C/D+E/F decisions, not human gold"
+  },
+  "story": {
+    "items": 27,
+    "relevance_accuracy": 0.8518518518518519,
+    "relevance_precision": 0.5,
+    "relevance_recall": 1.0,
+    "relevance_f1": 0.6666666666666666,
+    "relevance_macro_f1": 0.7857142857142857,
+    "confusion_matrix": [
+      [
+        19,
+        4
+      ],
+      [
+        0,
+        4
+      ]
+    ],
+    "confusion_matrix_labels": [
+      "off-topic",
+      "relevant"
+    ],
+    "confusion_matrix_axes": {
+      "rows": "Teacher silver",
+      "columns": "Student"
+    },
+    "teacher_class_counts": {
+      "off-topic": 23,
+      "relevant": 4
+    },
+    "reference": "Teacher silver relevance from A-E versus F, not human gold"
+  },
+  "story_reference_unchanged": true,
+  "used_for_hyperparameter_or_teacher_selection": false
+}

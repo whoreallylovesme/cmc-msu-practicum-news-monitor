@@ -74,6 +74,9 @@ def prepare(config):
     input_order = settings.get("input_order", "target_document")
     if input_order not in {"target_document", "document_target"}:
         raise ValueError("Student input_order must be target_document or document_target")
+    split_relevance_head = settings.get("split_relevance_head", False)
+    if type(split_relevance_head) is not bool:
+        raise ValueError("Student split_relevance_head must be a boolean")
     return {
         "files": files,
         "cache_dir": str(Path(settings.get("cache_dir", ".local-data/student-models")).expanduser()),
@@ -86,6 +89,7 @@ def prepare(config):
         "batch_size": int(settings.get("batch_size", 4)),
         "training_mode": training_mode,
         "input_order": input_order,
+        "split_relevance_head": split_relevance_head,
     }
 
 
@@ -135,7 +139,23 @@ def _dropout_overrides(value, model_type="modernbert"):
     return {name: float(value) for name in names}
 
 
-def _load(bundle, lora, state=None, dropout=None):
+def _split_relevance_head(original, torch):
+    class SplitRelevanceHead(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.in_features, self.out_features = original.in_features, 4
+            self.sentiment = original
+            self.relevance = torch.nn.Linear(original.in_features, 1)
+            torch.nn.init.zeros_(self.relevance.weight)
+            torch.nn.init.zeros_(self.relevance.bias)
+
+        def forward(self, inputs):
+            return torch.cat((self.sentiment(inputs), self.relevance(inputs)), dim=-1)
+
+    return SplitRelevanceHead()
+
+
+def _load(bundle, lora, state=None, dropout=None, *, role="joint"):
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
     from peft import LoraConfig, get_peft_model, get_peft_model_state_dict, set_peft_model_state_dict
@@ -145,12 +165,29 @@ def _load(bundle, lora, state=None, dropout=None):
     source_config = json.loads((directory / "config.json").read_text())
     model_type = source_config["model_type"]
     source_labels = {int(key): str(value).lower() for key, value in source_config.get("id2label", {}).items()}
+    if role not in {"joint", "relevance", "sentiment"}:
+        raise ValueError("Student role must be joint, relevance or sentiment")
+    if role != "joint":
+        expected = ({0: "entailment", 1: "not_entailment"} if role == "relevance"
+                    else {0: "negative", 1: "neutral", 2: "positive"})
+        reverse = {str(key).lower(): value for key, value in source_config.get("label2id", {}).items()}
+        expected_types = {"modernbert", "deberta-v2"} if role == "relevance" else {"deberta-v2", "roberta"}
+        if (model_type not in expected_types or source_labels != expected
+                or reverse != {label: index for index, label in expected.items()}):
+            raise ValueError(f"Student {role} requires supported pretrained labels and matching label mapping")
+        if bundle.get("split_relevance_head", False):
+            raise ValueError("Cascade roles cannot use split_relevance_head")
     preserve_sentiment = model_type in {"roberta", "deberta-v2"} and source_labels == {
         0: "negative", 1: "neutral", 2: "positive",
     }
+    split_relevance_head = bundle.get("split_relevance_head", False)
+    if split_relevance_head and not preserve_sentiment:
+        raise ValueError("Student split_relevance_head requires canonical pretrained three-class "
+                         "negative/neutral/positive sentiment from RoBERTa or DeBERTa")
     tokenizer = AutoTokenizer.from_pretrained(directory, local_files_only=True, trust_remote_code=False)
     model, loading = AutoModelForSequenceClassification.from_pretrained(
-        directory, num_labels=3 if preserve_sentiment else 4, local_files_only=True, trust_remote_code=False,
+        directory, num_labels=(len(expected) if role != "joint" else 3 if preserve_sentiment else 4),
+        local_files_only=True, trust_remote_code=False,
         use_safetensors="model.safetensors" in bundle["files"],
         attn_implementation="eager" if model_type == "deberta-v2" else "sdpa",
         ignore_mismatched_sizes=True, output_loading_info=True,
@@ -169,16 +206,23 @@ def _load(bundle, lora, state=None, dropout=None):
     )
     if (mismatched - classifier or missing - classifier or unexpected - ignored or loading.get("error_msgs")):
         raise ValueError("Student checkpoint may only initialize or resize its output classifier; encoder and head must match")
+    if role != "joint" and (mismatched or missing):
+        raise ValueError(f"Student {role} requires an exact matching pretrained output head and encoder")
+    if split_relevance_head and (mismatched & classifier or missing & classifier):
+        raise ValueError("Student split_relevance_head requires a matching pretrained three-class sentiment output")
     if mismatched:
         LOGGER.info("Initialized four-class output classifier from a checkpoint with a different label count")
-    if preserve_sentiment:
+    if preserve_sentiment and role == "joint":
         original = model.classifier.out_proj if model_type == "roberta" else model.classifier
-        expanded = torch.nn.Linear(original.in_features, 4)
-        with torch.no_grad():
-            expanded.weight[:3].copy_(original.weight)
-            expanded.bias[:3].copy_(original.bias)
-            expanded.weight[3].zero_()
-            expanded.bias[3].zero_()
+        if split_relevance_head:
+            expanded = _split_relevance_head(original, torch)
+        else:
+            expanded = torch.nn.Linear(original.in_features, 4)
+            with torch.no_grad():
+                expanded.weight[:3].copy_(original.weight)
+                expanded.bias[:3].copy_(original.bias)
+                expanded.weight[3].zero_()
+                expanded.bias[3].zero_()
         if model_type == "roberta":
             model.classifier.out_proj = expanded
         else:
@@ -276,6 +320,7 @@ def _identity(artifact):
         },
         "training_mode": artifact["encoder"].get("training_mode", "lora"),
         "input_order": artifact["encoder"].get("input_order", "target_document"),
+        "split_relevance_head": artifact["encoder"].get("split_relevance_head", False),
     }, sort_keys=True).encode())
     for name, value in sorted(artifact["state"].items()):
         digest.update(name.encode())
@@ -338,7 +383,7 @@ def _story_training_targets(items, targets):
     return targets[:, OFF_TOPIC].astype(np.float32, copy=True)
 
 
-def _comment_balancing(targets):
+def _comment_balancing(targets, balance_relevance=False):
     values = np.asarray(targets, dtype=np.float64)
     if (values.ndim != 2 or values.shape[1] != 4 or not len(values)
             or not np.isfinite(values).all() or (values < 0).any()):
@@ -347,7 +392,14 @@ def _comment_balancing(targets):
     counts = np.bincount(labels, minlength=4).astype(np.float64)
     class_weights = np.zeros(4, dtype=np.float64)
     present = counts > 0
-    class_weights[present] = 1 / counts[present]
+    if balance_relevance:
+        if not present[3] or not present[:3].any():
+            raise ValueError("Comment relevance balancing needs both relevant and off-topic hard examples")
+        desired_mass = np.full(4, .5 / present[:3].sum(), dtype=np.float64)
+        desired_mass[3] = .5
+        class_weights[present] = desired_mass[present] / counts[present]
+    else:
+        class_weights[present] = 1 / counts[present]
     weights = class_weights[labels]
     normalizer = weights.mean()
     class_weights /= normalizer
@@ -389,12 +441,20 @@ def _optimizer_groups(named, learning_rate, head_learning_rate, pretrained_head_
               {"params": [], "lr": pretrained_rate}]
     shared_head = []
     for name, parameter in named:
-        if ".lora_" in name or full and not {"head", "classifier", "pooler"} & set(name.split(".")):
-            groups[0]["params"].append(parameter)
+        components = set(name.split("."))
+        if ".lora_" in name:
+            index = 0
+        elif "relevance" in components:
+            index = 1
+        elif "sentiment" in components or {"classifier", "dense"} <= components:
+            index = 2
+        elif full and not {"head", "classifier", "pooler"} & components:
+            index = 0
         else:
+            index = 1 if "classifier" in components else 2
+        groups[index]["params"].append(parameter)
+        if index != 0:
             shared_head.append(parameter)
-            index = 1 if "classifier" in name.split(".") else 2
-            groups[index]["params"].append(parameter)
     if pretrained_rate == head_learning_rate:
         groups = [groups[0], {"params": shared_head, "lr": head_learning_rate}]
     return groups
@@ -413,10 +473,37 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
     story_targets = _story_training_targets(stories, story_targets)
     if len(items) < 2 or len(stories) < 2:
         raise ValueError("Training needs at least two train records per level")
-    comment_weights, comment_class_weights = _comment_balancing(targets)
-    story_weights, story_positive_weight = _story_balancing(story_targets)
+    story_task_fraction = settings.get("story_task_fraction")
+    if story_task_fraction is not None:
+        if (isinstance(story_task_fraction, bool) or not isinstance(story_task_fraction, (int, float))
+                or not math.isfinite(story_task_fraction) or not 0 < story_task_fraction < 1):
+            raise ValueError("Student story_task_fraction must be null or a finite number in (0, 1)")
+        story_task_fraction = float(story_task_fraction)
+    task_counts = {"comment": len(items), "story": len(stories)}
+    total_items = sum(task_counts.values())
+    task_loss_weights = ({task: count / total_items for task, count in task_counts.items()}
+                         if story_task_fraction is None else
+                         {"comment": 1 - story_task_fraction, "story": story_task_fraction})
+    task_loss_scales = ({task: 1.0 for task in task_counts} if story_task_fraction is None else
+                        {task: task_loss_weights[task] * total_items / count for task, count in task_counts.items()})
+    task_weighting = {
+        "story_task_fraction": story_task_fraction,
+        "task_loss_weights": task_loss_weights,
+        "task_loss_scales": task_loss_scales,
+    }
+    story_class_balanced = settings.get("story_class_balanced", True)
+    if type(story_class_balanced) is not bool:
+        raise ValueError("Student story_class_balanced must be a boolean")
+    balance_comment_relevance = settings.get("balance_comment_relevance", False)
+    if type(balance_comment_relevance) is not bool:
+        raise ValueError("Student balance_comment_relevance must be a boolean")
+    comment_weights, comment_class_weights = _comment_balancing(targets, balance_relevance=balance_comment_relevance)
+    story_weights, story_positive_weight = (_story_balancing(story_targets) if story_class_balanced
+                                            else (np.ones(len(story_targets), dtype=np.float32), 1.0))
     balancing = {
         "class_balanced": True,
+        "story_class_balanced": story_class_balanced,
+        "balance_comment_relevance": balance_comment_relevance,
         "comment_class_weights": comment_class_weights.tolist(),
         "story_positive_weight": story_positive_weight,
     }
@@ -438,6 +525,8 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
             raise ValueError("Student training mode changed; train from scratch")
         if prior["encoder"].get("input_order", "target_document") != bundle["input_order"]:
             raise ValueError("Student input order changed; train from scratch")
+        if prior["encoder"].get("split_relevance_head", False) != bundle["split_relevance_head"]:
+            raise ValueError("Student split relevance head layout changed; train from scratch")
         if (_base_identity(prior["encoder"]) != _base_identity(bundle)
                 or prior["entity"] != entity or prior["lora"] != lora):
             raise ValueError("Student base, entity or LoRA architecture changed; train from scratch")
@@ -536,6 +625,8 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
                         loss = (_story_loss(logits, expected, torch, sample_weights=sample_weights)
                                 if input_type == "story"
                                 else _loss(logits, expected, temperature, torch, sample_weights=sample_weights))
+                        if story_task_fraction is not None:
+                            loss = loss * task_loss_scales[input_type]
                         terms.append((loss, len(indices)))
                 combined_loss = sum(loss * size for loss, size in terms) / len(selected)
                 if not torch.isfinite(combined_loss):
@@ -571,7 +662,8 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
                          "training_mode": bundle["training_mode"],
                          "warmup_ratio": float(warmup_ratio),
                          "warmup_steps": warmup_steps,
-                        **balancing,
+                         **balancing,
+                         **task_weighting,
                         "optimizer": {"name": "AdamW", "state_restored": False,
                                       "learning_rate": learning_rate,
                                       "head_learning_rate": head_learning_rate,
@@ -609,6 +701,7 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
             "training_method": "Story relevance soft binary Teacher F; comment joint Teacher A-F coarse KL distillation",
             "amp_dtype": amp_dtype, "probability_model": PROBABILITY_MODEL,
             **balancing,
+            **task_weighting,
             "encoder_sha256": next(bundle["files"][name]["sha256"] for name in WEIGHT_FILES if name in bundle["files"]),
             "elapsed_seconds": time.perf_counter() - started, "device": device,
             "optimizer": copy.deepcopy(training["optimizer"]),

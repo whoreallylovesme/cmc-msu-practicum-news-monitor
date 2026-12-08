@@ -155,6 +155,142 @@ class StudentTests(unittest.TestCase):
         neural._RUNTIME = None
         np.testing.assert_allclose(student.predict(artifact, self.items), before, atol=1e-6)
 
+    def test_split_roberta_preserves_sentiment_logits_and_zero_initializes_relevance(self):
+        original = self.roberta_checkpoint()
+        self.config["student_encoder"].update(training_mode="full", split_relevance_head=True)
+        bundle = neural.prepare(self.config)
+        self.assertTrue(bundle["split_relevance_head"])
+        loaded, tokenizer, device = neural._load(bundle, {"rank": 2, "alpha": 4, "dropout": 0.})
+        output = loaded.classifier.out_proj
+        self.assertIsInstance(output.sentiment, torch.nn.Linear)
+        self.assertIsInstance(output.relevance, torch.nn.Linear)
+        self.assertEqual((output.in_features, output.out_features), (32, 4))
+        self.assertEqual((loaded.num_labels, loaded.config.num_labels), (4, 4))
+        torch.testing.assert_close(output.sentiment.weight, original.classifier.out_proj.weight, rtol=0, atol=0)
+        torch.testing.assert_close(output.sentiment.bias, original.classifier.out_proj.bias, rtol=0, atol=0)
+        torch.testing.assert_close(loaded.classifier.dense.weight, original.classifier.dense.weight, rtol=0, atol=0)
+        self.assertEqual(torch.count_nonzero(output.relevance.weight).item(), 0)
+        self.assertEqual(torch.count_nonzero(output.relevance.bias).item(), 0)
+        batch = neural._batch(tokenizer, self.items, "ChatGPT", [], bundle, device)
+        original.eval()
+        loaded.eval()
+        with torch.inference_mode():
+            expected, actual = original(**batch).logits, loaded(**batch).logits
+        torch.testing.assert_close(actual[:, :3], expected, rtol=0, atol=0)
+        torch.testing.assert_close(actual[:, 3], torch.zeros(len(self.items)), rtol=0, atol=0)
+
+    def test_split_roberta_full_and_lora_snapshots_fit_predict_reload_and_warm_start(self):
+        self.roberta_checkpoint()
+        for mode in ("full", "lora"):
+            with self.subTest(training_mode=mode):
+                self.config["student_encoder"].update(
+                    training_mode=mode, split_relevance_head=True, max_steps=1,
+                    learning_rate=1e-5, head_learning_rate=1e-3, pretrained_head_learning_rate=2e-5,
+                )
+                artifact, metrics = self.fit()
+                self.assertTrue(artifact["encoder"]["split_relevance_head"])
+                self.assertEqual(metrics["base_encoder_frozen"], mode == "lora")
+                self.assertEqual(metrics["optimizer"]["pretrained_head_learning_rate"], 2e-5)
+                self.assertTrue(all(isinstance(value, np.ndarray) for value in artifact["state"].values()))
+                self.assertTrue(any(".sentiment.weight" in name for name in artifact["state"]))
+                relevance = [value for name, value in artifact["state"].items() if ".relevance." in name]
+                self.assertTrue(relevance)
+                self.assertTrue(any(np.count_nonzero(value) for value in relevance))
+                self.assertEqual(any("lora_" in name for name in artifact["state"]), mode == "lora")
+                before = student.predict(artifact, self.items)
+                stories_before = neural.predict_stories(artifact, self.stories)
+                np.testing.assert_allclose(before.sum(axis=1), 1, atol=1e-6)
+                np.testing.assert_array_equal(before[:, [1, 3]], 0)
+                restored = pickle.loads(pickle.dumps(artifact))
+                neural._RUNTIME = None
+                np.testing.assert_allclose(student.predict(restored, self.items), before, atol=1e-6)
+                np.testing.assert_allclose(neural.predict_stories(restored, self.stories), stories_before, atol=1e-6)
+                _, incremental = self.fit(prior=restored)
+                self.assertTrue(incremental["warm_started"])
+
+    def test_split_deberta_preserves_sentiment_and_zero_initializes_relevance(self):
+        original = DebertaV2ForSequenceClassification(DebertaV2Config(
+            vocab_size=32, hidden_size=32, intermediate_size=64,
+            num_hidden_layers=2, num_attention_heads=4, max_position_embeddings=64,
+            pad_token_id=1, num_labels=3, hidden_dropout_prob=0., attention_probs_dropout_prob=0.,
+            id2label={0: "Negative", 1: "Neutral", 2: "Positive"},
+        ))
+        original.save_pretrained(self.source)
+        self.config["student_encoder"].update(training_mode="full", split_relevance_head=True)
+        bundle = neural.prepare(self.config)
+        loaded, tokenizer, device = neural._load(bundle, {"rank": 2, "alpha": 4, "dropout": 0.})
+        torch.testing.assert_close(loaded.classifier.sentiment.weight, original.classifier.weight, rtol=0, atol=0)
+        torch.testing.assert_close(loaded.classifier.sentiment.bias, original.classifier.bias, rtol=0, atol=0)
+        self.assertEqual(torch.count_nonzero(loaded.classifier.relevance.weight).item(), 0)
+        self.assertEqual(torch.count_nonzero(loaded.classifier.relevance.bias).item(), 0)
+        original.eval()
+        loaded.eval()
+        batch = neural._batch(tokenizer, self.items, "ChatGPT", [], bundle, device)
+        with torch.inference_mode():
+            torch.testing.assert_close(loaded(**batch).logits[:, :3], original(**batch).logits, rtol=0, atol=0)
+
+    def test_split_requires_canonical_pretrained_three_class_sentiment(self):
+        self.config["student_encoder"].update(training_mode="full", split_relevance_head=True)
+        with self.assertRaisesRegex(ValueError, "split_relevance_head.*three-class.*sentiment"):
+            neural._load(neural.prepare(self.config), {"rank": 2, "alpha": 4, "dropout": 0.})
+        self.roberta_checkpoint(labels=2)
+        with self.assertRaisesRegex(ValueError, "split_relevance_head.*three-class.*sentiment"):
+            neural._load(neural.prepare(self.config), {"rank": 2, "alpha": 4, "dropout": 0.})
+        source = self.roberta_checkpoint()
+        source.config.id2label = {0: "positive", 1: "neutral", 2: "negative"}
+        source.save_pretrained(self.source)
+        with self.assertRaisesRegex(ValueError, "split_relevance_head.*three-class.*sentiment"):
+            neural._load(neural.prepare(self.config), {"rank": 2, "alpha": 4, "dropout": 0.})
+
+    def test_split_rejects_missing_or_resized_pretrained_output(self):
+        from safetensors.torch import load_file, save_file
+
+        self.config["student_encoder"].update(training_mode="full", split_relevance_head=True)
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                self.roberta_checkpoint()
+                filename = self.source / "model.safetensors"
+                weights = load_file(str(filename))
+                name = "classifier.out_proj.weight"
+                if missing:
+                    del weights[name]
+                else:
+                    weights[name] = weights[name][:2].contiguous()
+                save_file(weights, str(filename), metadata={"format": "pt"})
+                with self.assertRaisesRegex(ValueError, "split_relevance_head.*pretrained.*sentiment"):
+                    neural._load(neural.prepare(self.config), {"rank": 2, "alpha": 4, "dropout": 0.})
+
+    def test_split_flag_requires_a_boolean(self):
+        for value in (None, 0, 1, "true", []):
+            with self.subTest(split_relevance_head=value):
+                self.config["student_encoder"]["split_relevance_head"] = value
+                with self.assertRaisesRegex(ValueError, "split_relevance_head.*boolean"):
+                    neural.prepare(self.config)
+
+    def test_split_layout_identity_and_legacy_incremental_compatibility(self):
+        self.roberta_checkpoint()
+        self.config["student_encoder"].update(training_mode="full", max_steps=1)
+        artifact, _ = self.fit()
+        self.assertFalse(artifact["encoder"]["split_relevance_head"])
+        legacy = copy.deepcopy(artifact)
+        del legacy["encoder"]["split_relevance_head"]
+        self.assertEqual(neural._identity(artifact), neural._identity(legacy))
+        changed = copy.deepcopy(artifact)
+        changed["encoder"]["split_relevance_head"] = True
+        self.assertNotEqual(neural._identity(artifact), neural._identity(changed))
+        before = student.predict(artifact, self.items)
+        neural._RUNTIME = None
+        np.testing.assert_allclose(student.predict(legacy, self.items), before, atol=1e-6)
+        _, metrics = self.fit(prior=legacy)
+        self.assertTrue(metrics["warm_started"])
+        self.config["student_encoder"]["split_relevance_head"] = True
+        with self.assertRaisesRegex(ValueError, "split.*train from scratch"):
+            self.fit(prior=legacy)
+        split_artifact, _ = self.fit()
+        self.config["student_encoder"]["split_relevance_head"] = False
+        with self.assertRaisesRegex(ValueError, "split.*train from scratch"):
+            self.fit(prior=split_artifact)
+
     def test_roberta_ignores_unused_pooler_but_rejects_other_unexpected_weights(self):
         self.roberta_checkpoint(safe_serialization=False)
         filename = self.source / "pytorch_model.bin"
@@ -291,12 +427,194 @@ class StudentTests(unittest.TestCase):
             self.assertTrue(all(weights is not None for weights in seen_weights[task]))
         for metadata in (artifact["training"], metrics):
             self.assertTrue(metadata["class_balanced"])
+            self.assertTrue(metadata["story_class_balanced"])
+            self.assertFalse(metadata["balance_comment_relevance"])
             self.assertEqual(len(metadata["comment_class_weights"]), 4)
             self.assertTrue(np.isfinite(metadata["comment_class_weights"]).all())
             self.assertTrue(np.isfinite(metadata["story_positive_weight"]))
         changed = copy.deepcopy(artifact)
         changed["training"]["story_positive_weight"] += 1
         self.assertNotEqual(neural._identity(artifact), neural._identity(changed))
+
+    def test_comment_relevance_balancing_passes_train_weights_to_both_tasks(self):
+        self.config["student_encoder"]["balance_comment_relevance"] = True
+        self.story_targets = np.eye(6, dtype=np.float32)[[4, 5, 5]]
+        seen = {"comment": 0, "story": 0}
+        expected_classes = np.asarray([.5, 1., .5, 3.])
+        original_comment, original_story = neural._loss, neural._story_loss
+
+        def record_comment(logits, expected, *args, **kwargs):
+            targets = expected.detach().cpu().numpy()
+            labels = np.where(targets[:, 3] >= .5, 3, targets[:, :3].argmax(axis=1))
+            np.testing.assert_array_equal(kwargs["sample_weights"].detach().cpu().numpy(), expected_classes[labels])
+            seen["comment"] += len(expected)
+            return original_comment(logits, expected, *args, **kwargs)
+
+        def record_story(logits, expected, *args, **kwargs):
+            weights = np.where(expected.detach().cpu().numpy() < .5, 1.5, .75)
+            np.testing.assert_array_equal(kwargs["sample_weights"].detach().cpu().numpy(), weights)
+            seen["story"] += len(expected)
+            return original_story(logits, expected, *args, **kwargs)
+
+        with (patch.object(neural, "_comment_balancing", wraps=neural._comment_balancing) as comment_balancing,
+              patch.object(neural, "_story_balancing", wraps=neural._story_balancing) as story_balancing,
+              patch.object(neural, "_loss", side_effect=record_comment),
+              patch.object(neural, "_story_loss", side_effect=record_story)):
+            artifact, metrics = self.fit()
+        comment_balancing.assert_called_once()
+        self.assertIs(comment_balancing.call_args.kwargs["balance_relevance"], True)
+        story_balancing.assert_called_once()
+        self.assertEqual(seen, {"comment": len(self.items), "story": len(self.stories)})
+        for metadata in (artifact["training"], metrics):
+            self.assertTrue(metadata["balance_comment_relevance"])
+            np.testing.assert_array_equal(metadata["comment_class_weights"], expected_classes)
+            self.assertEqual(metadata["story_positive_weight"], 2.)
+
+    def test_comment_relevance_balancing_flag_requires_a_boolean(self):
+        for value in (None, 0, 1, "false", [], {}):
+            with self.subTest(balance_comment_relevance=value):
+                self.config["student_encoder"]["balance_comment_relevance"] = value
+                with (patch.object(neural, "_load", side_effect=AssertionError("must validate before loading")),
+                      self.assertRaisesRegex(ValueError, "balance_comment_relevance.*boolean")):
+                    self.fit()
+
+    def test_comment_relevance_balancing_false_preserves_default_updates_exactly(self):
+        self.config["student_encoder"]["max_steps"] = 2
+        baseline, baseline_metrics = self.fit()
+        self.config["student_encoder"]["balance_comment_relevance"] = False
+        explicit, explicit_metrics = self.fit()
+        self.assertEqual(explicit_metrics["objective"], baseline_metrics["objective"])
+        self.assertEqual(set(explicit["state"]), set(baseline["state"]))
+        for name in baseline["state"]:
+            np.testing.assert_array_equal(explicit["state"][name], baseline["state"][name])
+
+    def test_story_balancing_can_be_disabled_without_changing_comment_balancing(self):
+        self.config["student_encoder"]["story_class_balanced"] = False
+        story_weights = []
+        original_loss = neural._story_loss
+
+        def record_story(*args, **kwargs):
+            story_weights.append(kwargs["sample_weights"].detach().cpu().numpy())
+            return original_loss(*args, **kwargs)
+
+        with (patch.object(neural, "_comment_balancing", wraps=neural._comment_balancing) as comment_balancing,
+              patch.object(neural, "_story_balancing", side_effect=AssertionError("balancing is disabled")),
+              patch.object(neural, "_story_loss", side_effect=record_story)):
+            artifact, metrics = self.fit()
+        comment_balancing.assert_called_once()
+        self.assertTrue(story_weights)
+        for weights in story_weights:
+            np.testing.assert_array_equal(weights, np.ones_like(weights))
+        expected_comment_weights = neural._comment_balancing(neural._training_targets(self.items, self.targets))[1]
+        for metadata in (artifact["training"], metrics):
+            self.assertTrue(metadata["class_balanced"])
+            self.assertFalse(metadata["story_class_balanced"])
+            self.assertEqual(metadata["story_positive_weight"], 1.)
+            np.testing.assert_array_equal(metadata["comment_class_weights"], expected_comment_weights)
+        self.story_targets[:] = [0, 0, 0, 0, 0, 1]
+        _, metrics = self.fit()
+        self.assertFalse(metrics["story_class_balanced"])
+
+    def test_story_balancing_flag_requires_a_boolean(self):
+        for value in (None, 0, 1, "false", []):
+            with self.subTest(story_class_balanced=value):
+                self.config["student_encoder"]["story_class_balanced"] = value
+                with self.assertRaisesRegex(ValueError, "story_class_balanced.*boolean"):
+                    self.fit()
+
+    def test_story_task_fraction_rejects_invalid_values_before_loading(self):
+        for value in (-.1, 0, 1, 1.1, True, False, ".2", float("nan"),
+                      float("inf"), float("-inf"), [], {}):
+            with self.subTest(story_task_fraction=value):
+                self.config["student_encoder"]["story_task_fraction"] = value
+                with (patch.object(neural, "_load", side_effect=AssertionError("must validate before loading")),
+                      self.assertRaisesRegex(ValueError, "story_task_fraction")):
+                    self.fit()
+
+    def test_story_task_fraction_metadata_records_requested_weights_and_scales(self):
+        self.config["student_encoder"]["max_steps"] = 1
+        for copies in (1, 2):
+            for fraction in (None, .2, .8):
+                with self.subTest(comment_copies=copies, story_task_fraction=fraction):
+                    self.config["student_encoder"]["story_task_fraction"] = fraction
+                    checkpoints = []
+                    items, targets = self.items * copies, np.tile(self.targets, (copies, 1))
+                    artifact, metrics = student.fit(
+                        items, targets, "encoder", self.config, stories=self.stories,
+                        story_targets=self.story_targets,
+                        on_epoch=lambda artifact, metrics: checkpoints.append((artifact, metrics)),
+                    )
+                    counts = {"comment": len(items), "story": len(self.stories)}
+                    total = sum(counts.values())
+                    weights = ({"comment": counts["comment"] / total, "story": counts["story"] / total}
+                               if fraction is None else {"comment": 1 - fraction, "story": fraction})
+                    metadata_records = (artifact["training"], metrics, checkpoints[0][0]["training"], checkpoints[0][1])
+                    for metadata in metadata_records:
+                        self.assertEqual(metadata["story_task_fraction"], fraction)
+                        self.assertEqual(set(metadata["task_loss_weights"]), {"comment", "story"})
+                        self.assertEqual(set(metadata["task_loss_scales"]), {"comment", "story"})
+                        for task in counts:
+                            self.assertAlmostEqual(metadata["task_loss_weights"][task], weights[task])
+                            expected_scale = 1. if fraction is None else weights[task] * total / counts[task]
+                            self.assertAlmostEqual(metadata["task_loss_scales"][task], expected_scale)
+                        self.assertTrue(metadata["class_balanced"])
+                        self.assertTrue(metadata["story_class_balanced"])
+
+    def test_story_task_fraction_scales_loss_gradients_and_preserves_accumulation(self):
+        original_comment, original_story = neural._loss, neural._story_loss
+        total = len(self.items) + len(self.stories)
+        order = np.random.default_rng(self.config["student_encoder"]["seed"]).permutation(total)
+        for fraction in (None, .2):
+            for batch_size, accumulation in ((2, 2), (4, 1)):
+                with self.subTest(story_task_fraction=fraction, batch_size=batch_size, accumulation=accumulation):
+                    self.config["student_encoder"].update(
+                        story_task_fraction=fraction, batch_size=batch_size, gradient_accumulation=accumulation,
+                    )
+                    observed = []
+
+                    def record_loss(task, function):
+                        def record(*args, **kwargs):
+                            loss = function(*args, **kwargs)
+                            loss.retain_grad()
+                            observed.append((task, loss))
+                            return loss
+                        return record
+
+                    with (patch.object(neural, "_loss", side_effect=record_loss("comment", original_comment)),
+                          patch.object(neural, "_story_loss", side_effect=record_loss("story", original_story))):
+                        _, metrics = self.fit()
+                    scales = ({"comment": 1., "story": 1.} if fraction is None else
+                              {"comment": (1 - fraction) * total / len(self.items),
+                               "story": fraction * total / len(self.stories)})
+                    expected, batch_losses = [], []
+                    for start in range(0, total, batch_size):
+                        selected = order[start:start + batch_size]
+                        group_start = start // (batch_size * accumulation) * batch_size * accumulation
+                        group_items = min(batch_size * accumulation, total - group_start)
+                        comments = int(np.sum(selected < len(self.items)))
+                        batch_loss = 0.
+                        for task, size in (("comment", comments), ("story", len(selected) - comments)):
+                            if size:
+                                observed_task, loss = observed[len(expected)]
+                                self.assertEqual(observed_task, task)
+                                # Inspect the raw loss gradient, including the last partial accumulation group.
+                                self.assertAlmostEqual(float(loss.grad), scales[task] * size / group_items, places=6)
+                                batch_loss += float(loss.detach()) * scales[task] * size / len(selected)
+                                expected.append(task)
+                        batch_losses.append(batch_loss)
+                    self.assertEqual(len(observed), len(expected))
+                    self.assertEqual(metrics["iterations"], 3)
+                    self.assertAlmostEqual(metrics["objective"], float(np.mean(batch_losses)), places=6)
+
+    def test_story_task_fraction_none_preserves_default_updates_exactly(self):
+        self.config["student_encoder"]["max_steps"] = 2
+        baseline, baseline_metrics = self.fit()
+        self.config["student_encoder"]["story_task_fraction"] = None
+        explicit, explicit_metrics = self.fit()
+        self.assertEqual(explicit_metrics["objective"], baseline_metrics["objective"])
+        self.assertEqual(set(explicit["state"]), set(baseline["state"]))
+        for name in baseline["state"]:
+            np.testing.assert_array_equal(explicit["state"][name], baseline["state"][name])
 
     def test_story_predictions_share_the_comment_artifact_and_runtime(self):
         artifact, _ = self.fit()

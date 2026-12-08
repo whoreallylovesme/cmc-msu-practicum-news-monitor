@@ -95,6 +95,55 @@ class ClassBalancingTests(unittest.TestCase):
         ], dtype=np.float32))
         self.assertTrue(np.isfinite(with_absent_classes).all())
 
+    def test_comment_relevance_balancing_assigns_half_mass_to_each_hard_binary_class(self):
+        targets = np.asarray([
+            [.3, .1, .11, .49], [.7, .1, .1, .1], [.1, .6, .2, .1],
+            [.2, .1, .6, .1], [.1, .1, .7, .1], [.2, .15, .15, .5],
+        ], dtype=np.float32)
+        before = targets.copy()
+        weights, class_weights = neural._comment_balancing(targets, balance_relevance=True)
+        self.assertEqual(weights.dtype, np.float32)
+        np.testing.assert_array_equal(class_weights, [.5, 1., .5, 3.])
+        np.testing.assert_array_equal(weights, [.5, .5, 1., .5, .5, 3.])
+        self.assertEqual(float(weights.mean()), 1.)
+        np.testing.assert_allclose(np.asarray([2, 1, 2, 1]) * class_weights / weights.sum(),
+                                   [1 / 6, 1 / 6, 1 / 6, .5], rtol=0, atol=1e-15)
+        np.testing.assert_array_equal(targets, before)
+
+    def test_comment_relevance_balancing_divides_polarity_mass_only_among_present_classes(self):
+        for labels, expected in (([0, 0, 2, 3], [.5, 0, 1., 2.]),
+                                 ([2, 2, 3], [0, 0, .75, 1.5])):
+            with self.subTest(labels=labels):
+                weights, class_weights = neural._comment_balancing(np.eye(4)[labels], balance_relevance=True)
+                np.testing.assert_array_equal(class_weights, expected)
+                self.assertEqual(float(weights.mean()), 1.)
+                mass = np.bincount(labels, weights=weights, minlength=4) / weights.sum()
+                self.assertEqual(mass[3], .5)
+                present = np.bincount(labels, minlength=4)[:3] > 0
+                np.testing.assert_array_equal(mass[:3][~present], 0)
+                np.testing.assert_allclose(mass[:3][present], .5 / present.sum(), rtol=0, atol=1e-15)
+
+    def test_comment_relevance_balancing_false_is_bitwise_legacy_inverse_frequency(self):
+        for labels in ([0, 0, 1, 2, 2, 3], [1, 1, 3, 3], [3, 3], [0, 0, 2]):
+            with self.subTest(labels=labels):
+                counts = np.bincount(labels, minlength=4).astype(np.float64)
+                reference_classes = np.zeros(4, dtype=np.float64)
+                reference_classes[counts > 0] = 1 / counts[counts > 0]
+                reference_samples = reference_classes[labels]
+                normalizer = reference_samples.mean()
+                reference_classes /= normalizer
+                reference_samples /= normalizer
+                for kwargs in ({}, {"balance_relevance": False}):
+                    weights, class_weights = neural._comment_balancing(np.eye(4)[labels], **kwargs)
+                    self.assertEqual(weights.tobytes(), reference_samples.astype(np.float32).tobytes())
+                    self.assertEqual(class_weights.tobytes(), reference_classes.tobytes())
+
+    def test_comment_relevance_balancing_requires_both_hard_binary_classes(self):
+        for target in ([.2, .2, .2, .4], [.1, .2, .1, .6]):
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(ValueError, "both relevant and off-topic hard examples"):
+                    neural._comment_balancing(np.asarray([target, target]), balance_relevance=True)
+
     def test_story_weights_use_soft_masses_and_boost_relevant_examples(self):
         targets = np.asarray([.1, .2, .8, .9, .7, .6, .9, .8], dtype=np.float32)
         weights, positive_weight = neural._story_balancing(targets)

@@ -1,0 +1,48 @@
+{
+  "status": "passed",
+  "scope": "Selected cascade, five-service Linux CPU cold/warm inference resource probe; NOT a Mac benchmark or quality evaluation",
+  "models": {
+    "relevance": {
+      "model_id": "MoritzLaurer/ModernBERT-base-zeroshot-v2.0",
+      "revision": "d421c4545a438fd006fb43f8b981c5d908faa1e1",
+      "dtype": "float32",
+      "training_mode": "lora",
+      "selected_fit_epoch": 1
+    },
+    "sentiment": {
+      "model_id": "cardiffnlp/twitter-roberta-base-sentiment-latest",
+      "revision": "3216a57f2a0d9c45a2e6c20157c20c49fb4bf9c7",
+      "dtype": "float32",
+      "training_mode": "full",
+      "selected_fit_epoch": 10
+    }
+  },
+  "batch_size": 4,
+  "max_length": 512,
+  "threads": 4,
+  "input_scope": "Eight longest fit-only comments; no final inputs, labels or quality metrics",
+  "memory": {
+    "sample_seconds": 0.2,
+    "samples": 155,
+    "aggregate_peak_rss_bytes": 2928103424,
+    "per_service_peak_rss_bytes": {
+      "collector": 52219904,
+      "storage": 48992256,
+      "ml": 2673565696,
+      "web_master": 65134592,
+      "visualization": 89001984
+    },
+    "aggregate_budget_bytes": 12884901888,
+    "budget_exceeded": false
+  },
+  "elapsed_seconds": 30.739028932526708,
+  "artifact_sha256": "d20d769bc8b0cff80e0457e35c92fdd886ee9cc2542ea727b6d83e2d40a66b9e",
+  "registry_database_bytes": 470142976,
+  "teacher_launched": false,
+  "limitations": [
+    "Serving only, not the entire training or serialization peak",
+    "Linux RSS, not an Apple MPS or Docker VM benchmark",
+    "OS and Docker VM overhead are not included",
+    "Simultaneous aggregate peak is not the sum of independent service peaks"
+  ]
+}
