@@ -156,6 +156,46 @@ polarity на 248 принятых релевантных комментария
 исключены из story-оценки. Comment holdout содержит только пять независимых тредов.
 100% story relevance на этой выборке не является оценкой качества на всём HN.
 
+## Fine-tuning: CardiffNLP RoBERTa
+
+Модель `741b159739e2428f84d8f3cdf42aca29`, version 1, использует полный
+fine-tuning CardiffNLP RoBERTa. Выбор модели и эпохи сделан по четырём dev-тредам
+(227 комментариев), выделенным только из исходного train. Финальный holdout
+не использовался для выбора модели, эпохи или порога.
+
+Затем модель обучена через ML API на 696 train-комментариях и 114 story:
+6 эпох, 306 optimizer steps, 113 секунд CUDA. Все 124,65 млн параметров
+дообучаются; несжатый полный checkpoint — 498,59 МБ, а не небольшой LoRA adapter.
+
+Сравнение с baseline выше на тех же 504 holdout-комментариях из пяти тредов:
+
+| Teacher silver metric | ModernBERT LoRA | RoBERTa full fine-tuning |
+|---|---:|---:|
+| Conditional sentiment accuracy | 52,82% | 69,72% |
+| Conditional sentiment macro-F1 | 48,26% | 65,63% |
+| Positive recall, все 74 Teacher-positive | 21,62% | 63,51% |
+| Joint polarity accuracy, все 276 Teacher-relevant | 47,46% | 63,41% |
+| Joint polarity macro-F1, все 276 Teacher-relevant | 45,36% | 62,37% |
+| Comment relevance F1 | 90,18% | 90,45% |
+| Four-class accuracy | 66,07% | 74,40% |
+| Four-class macro-F1 | 54,22% | 66,47% |
+
+Conditional sentiment оценивается на пересечении Teacher-relevant и
+Student-accepted: 248 комментариев у baseline и 251 у новой модели. Эти подмножества
+различаются. Joint-метрики используют одни и те же 276 Teacher-relevant
+комментариев и штрафуют также ошибочные отказы по relevance.
+
+**Компромисс на story-уровне:** на прежних 27 story accuracy снизилась со 100%
+до 85,19%, precision — до 50%, F1 — до 66,67%; recall остался 100% (4/4).
+Четыре off-topic story ошибочно приняты, релевантные story не потеряны.
+Это маленькая обогащённая выборка, не оценка качества на всём HN.
+
+Обучение через API и последующая E2E-проверка неизменного артефакта завершены:
+1200 комментариев импортированы и оценены, работают story inference тем же
+artifact/version, аналитика, HTML-отчёт через Visualization, новый текст и
+неизменный incremental → `skipped`. Все показатели остаются **согласием
+с Teacher silver**, а не человеческой accuracy.
+
 ## Конфигурация
 
 ```yaml
