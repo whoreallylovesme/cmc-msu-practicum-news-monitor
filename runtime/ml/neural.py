@@ -163,7 +163,9 @@ def _load(bundle, lora, state=None, dropout=None):
     missing = set(loading["missing_keys"])
     unexpected = set(loading["unexpected_keys"])
     ignored = {"decoder.weight", "decoder.bias"} if model_type == "modernbert" else (
-        {"deberta.embeddings.position_ids"} if model_type == "deberta-v2" else set()
+        {"deberta.embeddings.position_ids"} if model_type == "deberta-v2" else {
+            "roberta.pooler.dense.weight", "roberta.pooler.dense.bias",
+        }
     )
     if (mismatched - classifier or missing - classifier or unexpected - ignored or loading.get("error_msgs")):
         raise ValueError("Student checkpoint may only initialize or resize its output classifier; encoder and head must match")

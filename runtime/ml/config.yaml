@@ -48,10 +48,6 @@ student_encoder:
   warmup_ratio: 0.1
   weight_decay: 0.01
   max_grad_norm: 1.0
-  lora_rank: 8
-  lora_alpha: 16
-  lora_dropout: 0.05
-  train_lora: true
   distillation_temperature: 1.0
   gradient_checkpointing: true
   seed: 42

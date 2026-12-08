@@ -1,4 +1,4 @@
-"""The only student snapshot is a four-logit ModernBERT adapter."""
+"""The student snapshot preserves four-logit coarse probabilities and versioned state."""
 
 import copy
 from pathlib import Path

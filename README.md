@@ -47,7 +47,7 @@ python3 demo/start.py --config demo/kubernetes.yaml
 
 Команда собирает пять сервисов, импортирует 1200 размеченных комментариев,
 обучает Student, выполняет полный API E2E и оставляет UI работающим. При первом
-запуске скачиваются закреплённые веса Student, около 0,79 ГБ. GGUF Teacher для
+запуске скачиваются закреплённые базовые веса Student, около 0,50 ГБ. GGUF Teacher для
 готовой разметки не нужен.
 
 | Интерфейс | Адрес |
@@ -101,8 +101,14 @@ Hard silver для комментариев строится по тому же 
 inference, а не по raw six-way argmax. Conditional polarity считается на принятых
 релевантных комментариях; совместные gold-relevant метрики сохранены отдельно.
 
-Один Student — ModernBERT с LoRA и четырьмя выходными logits: отрицательный,
-нейтральный, положительный и off-topic. Вход явно содержит `Input type: story`
+Один Student — encoder с четырьмя выходными logits: отрицательный,
+нейтральный, положительный и off-topic. В конфигурации выбран
+[CardiffNLP RoBERTa](https://huggingface.co/cardiffnlp/twitter-roberta-base-sentiment-latest):
+предобученные три sentiment-выхода сохраняются, добавляется relevance-выход,
+после чего дообучается вся модель. Базовые веса распространяются под CC BY 4.0;
+источник — CardiffNLP, [TimeLMs](https://aclanthology.org/2022.acl-demo.25/).
+Прежние ModernBERT LoRA-артефакты продолжают поддерживаться.
+Вход явно содержит `Input type: story`
 или `Input type: comment`. Story обучает только relevance-logit мягкой целью
 Teacher `P(F)`; комментарий совместно обучает relevance и три тона через A–F
 дистилляцию. Комментарий получает текст, заголовок и родительский контекст.
@@ -127,7 +133,7 @@ grammar-constrained A–F, story — прямой constrained C/F. Промпт�
 `runtime/prompts/target_sentiment_evidence.txt` и
 `runtime/prompts/story_relevance.txt`; модель и параметры задаются в YAML.
 
-## Фактический замер качества
+## Исходный замер качества: ModernBERT
 
 Полный CUDA E2E модели `de028c5af77e486190e82114797d18fe`, version 1, прошёл:
 импорт и scoring 1200 комментариев, story inference тем же artifact и unchanged
@@ -186,7 +192,7 @@ story-кандидатов, их треды загружаются целико�
 `training_mode: full` дообучает весь encoder, `lora` — адаптер и головы.
 Поддерживаются ModernBERT, RoBERTa и DeBERTa-v2/v3. `input_order` задаёт порядок
 пары `target_document` или `document_target`. Смена базовых весов, режима обучения
-или порядка входов требует новой модели с `from_scratch`; сохранённые версии
+или порядка входов требует нового обучения с `from_scratch`; сохранённые версии
 продолжают использовать собственные веса и настройки. Скачивание базовых весов
 не заменяет обучение Student: готовые артефакты хранятся в SQLite ML-сервиса.
 

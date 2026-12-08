@@ -1,4 +1,4 @@
-"""Exercise coarse adapter snapshots with a tiny local ModernBERT, without downloads."""
+"""Exercise adapter and full encoder snapshots with tiny local models, without downloads."""
 
 import copy
 from pathlib import Path
@@ -154,6 +154,22 @@ class StudentTests(unittest.TestCase):
         before = student.predict(artifact, self.items)
         neural._RUNTIME = None
         np.testing.assert_allclose(student.predict(artifact, self.items), before, atol=1e-6)
+
+    def test_roberta_ignores_unused_pooler_but_rejects_other_unexpected_weights(self):
+        self.roberta_checkpoint(safe_serialization=False)
+        filename = self.source / "pytorch_model.bin"
+        state = torch.load(filename, weights_only=True)
+        state.update({
+            "roberta.pooler.dense.weight": torch.zeros(32, 32),
+            "roberta.pooler.dense.bias": torch.zeros(32),
+        })
+        torch.save(state, filename)
+        self.config["student_encoder"]["training_mode"] = "full"
+        neural._load(neural.prepare(self.config), {"rank": 2, "alpha": 4, "dropout": 0.})
+        state["unrelated.weight"] = torch.ones(1)
+        torch.save(state, filename)
+        with self.assertRaisesRegex(ValueError, "encoder and head must match"):
+            neural._load(neural.prepare(self.config), {"rank": 2, "alpha": 4, "dropout": 0.})
 
     def test_incremental_cannot_switch_between_lora_and_full_finetuning(self):
         artifact, _ = self.fit()
