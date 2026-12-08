@@ -11,7 +11,11 @@ from unittest.mock import patch
 import numpy as np
 import torch
 from tokenizers import Tokenizer, models, pre_tokenizers, processors
-from transformers import ModernBertConfig, ModernBertForMaskedLM, ModernBertForSequenceClassification, PreTrainedTokenizerFast
+from transformers import (
+    ModernBertConfig, ModernBertForMaskedLM, ModernBertForSequenceClassification,
+    PreTrainedTokenizerFast, RobertaConfig, RobertaForSequenceClassification,
+    DebertaV2Config, DebertaV2ForSequenceClassification,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,6 +94,101 @@ class StudentTests(unittest.TestCase):
     def fit(self, prior=None, **kwargs):
         return student.fit(self.items, self.targets, "encoder", self.config, prior=prior,
                            stories=self.stories, story_targets=self.story_targets, **kwargs)
+
+    def roberta_checkpoint(self, labels=3, safe_serialization=True):
+        tokenizer = PreTrainedTokenizerFast.from_pretrained(self.source)
+        config = RobertaConfig(
+            vocab_size=len(tokenizer), hidden_size=32, intermediate_size=64,
+            num_hidden_layers=2, num_attention_heads=4, max_position_embeddings=66,
+            pad_token_id=1, bos_token_id=2, eos_token_id=3, num_labels=labels,
+            hidden_dropout_prob=0., attention_probs_dropout_prob=0., classifier_dropout=0.,
+            id2label=dict(enumerate(["negative", "neutral", "positive"][:labels])),
+        )
+        model = RobertaForSequenceClassification(config)
+        model.save_pretrained(self.source, safe_serialization=safe_serialization)
+        if not safe_serialization:
+            self.config["student_encoder"]["model_weights"]["path"] = str(self.source / "pytorch_model.bin")
+        return model
+
+    def test_full_roberta_finetuning_keeps_sentiment_initialization_and_updates_backbone(self):
+        original = self.roberta_checkpoint()
+        self.config["student_encoder"].update(training_mode="full", max_steps=1)
+        bundle = neural.prepare(self.config)
+        lora = {"rank": 2, "alpha": 4, "dropout": 0.}
+        loaded, _, _ = neural._load(bundle, lora)
+        self.assertIsInstance(loaded, RobertaForSequenceClassification)
+        torch.testing.assert_close(loaded.classifier.out_proj.weight[:3], original.classifier.out_proj.weight)
+        torch.testing.assert_close(loaded.classifier.out_proj.bias[:3], original.classifier.out_proj.bias)
+        torch.testing.assert_close(loaded.classifier.dense.weight, original.classifier.dense.weight)
+        self.assertEqual(loaded.classifier.out_proj.out_features, 4)
+        self.assertTrue(all(parameter.requires_grad for parameter in loaded.parameters()))
+
+        artifact, metrics = self.fit()
+        self.assertFalse(metrics["base_encoder_frozen"])
+        self.assertEqual(metrics["training_mode"], "full")
+        self.assertEqual(metrics["adapter_bytes"], 0)
+        self.assertGreater(metrics["checkpoint_bytes"], 0)
+        self.assertEqual(artifact["encoder"]["training_mode"], "full")
+        self.assertFalse(np.array_equal(
+            artifact["state"]["roberta.embeddings.word_embeddings.weight"],
+            original.roberta.embeddings.word_embeddings.weight.detach().numpy(),
+        ))
+        before = student.predict(artifact, self.items)
+        neural._RUNTIME = None
+        restored = pickle.loads(pickle.dumps(artifact))
+        np.testing.assert_allclose(student.predict(restored, self.items), before, atol=1e-6)
+        self.assertEqual(len(student.predict_stories(restored, self.stories)), len(self.stories))
+        _, updated = self.fit(prior=restored)
+        self.assertTrue(updated["warm_started"])
+
+    def test_roberta_lora_and_binary_checkpoint_are_supported(self):
+        self.roberta_checkpoint(safe_serialization=False)
+        self.config["student_encoder"]["companion_assets"] = {
+            name: {} for name in neural.COMPANIONS
+        }
+        self.config["student_encoder"]["max_steps"] = 1
+        artifact, metrics = self.fit()
+        self.assertTrue(metrics["base_encoder_frozen"])
+        self.assertIn("pytorch_model.bin", artifact["encoder"]["files"])
+        self.assertTrue(any("lora_" in name for name in artifact["state"]))
+        before = student.predict(artifact, self.items)
+        neural._RUNTIME = None
+        np.testing.assert_allclose(student.predict(artifact, self.items), before, atol=1e-6)
+
+    def test_incremental_cannot_switch_between_lora_and_full_finetuning(self):
+        artifact, _ = self.fit()
+        self.config["student_encoder"]["training_mode"] = "full"
+        with self.assertRaisesRegex(ValueError, "training mode"):
+            self.fit(prior=artifact)
+
+    def test_full_deberta_finetuning_preserves_pretrained_sentiment(self):
+        original = DebertaV2ForSequenceClassification(DebertaV2Config(
+            vocab_size=32, hidden_size=32, intermediate_size=64,
+            num_hidden_layers=2, num_attention_heads=4, max_position_embeddings=64,
+            pad_token_id=1, num_labels=3,
+            id2label={0: "Negative", 1: "Neutral", 2: "Positive"},
+        ))
+        original.save_pretrained(self.source)
+        self.config["student_encoder"].update(training_mode="full", input_order="document_target", max_steps=1)
+        loaded, _, _ = neural._load(neural.prepare(self.config), {"rank": 2, "alpha": 4, "dropout": 0.})
+        torch.testing.assert_close(loaded.classifier.weight[:3], original.classifier.weight)
+        torch.testing.assert_close(loaded.pooler.dense.weight, original.pooler.dense.weight)
+        artifact, metrics = self.fit()
+        self.assertFalse(metrics["base_encoder_frozen"])
+        self.assertEqual(artifact["encoder"]["input_order"], "document_target")
+        before = student.predict(artifact, self.items)
+        neural._RUNTIME = None
+        np.testing.assert_allclose(student.predict(artifact, self.items), before, atol=1e-6)
+
+    def test_finetuning_records_warmup_and_rejects_invalid_ratios(self):
+        self.config["student_encoder"].update(warmup_ratio=.25, max_steps=2)
+        artifact, metrics = self.fit()
+        self.assertEqual(artifact["training"]["warmup_ratio"], .25)
+        self.assertEqual(metrics["warmup_ratio"], .25)
+        for value in (-.1, 1., True, "0.1", float("nan")):
+            with self.subTest(warmup_ratio=value), self.assertRaisesRegex(ValueError, "warmup_ratio"):
+                self.config["student_encoder"]["warmup_ratio"] = value
+                self.fit()
 
     def test_training_reload_and_incremental_snapshots(self):
         artifact, metrics = self.fit()

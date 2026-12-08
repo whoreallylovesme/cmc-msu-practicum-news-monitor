@@ -11,29 +11,30 @@ validation_fraction: 0.2
 score_statistic: mean
 student_encoder:
   model_weights:
-    path: https://huggingface.co/MoritzLaurer/ModernBERT-large-zeroshot-v2.0/resolve/a51e07b524299e309dd2b88d48b0cfa2bd9ec598/model.safetensors
+    path: https://huggingface.co/cardiffnlp/twitter-roberta-base-sentiment-latest/resolve/3216a57f2a0d9c45a2e6c20157c20c49fb4bf9c7/pytorch_model.bin
     is_local: false
-    sha256: 9e88e3ba0721cee770645d262f10dbe8125ed592ff349b7ba2eedaaded97230a
-    size_bytes: 791684972
+    sha256: 4d24a3e32a88ed1c4e5b789fc6644e2e767500554e954b27dccf52a8e762cbae
+    size_bytes: 501045531
   # Пути берутся рядом с model_weights; для другого расположения задайте path/is_local.
   companion_assets:
     config.json:
-      sha256: ababd87e19a2c783e08495996e5e32e7d6661ea66686ba41fd02f9e7d46d547f
-      size_bytes: 1471
-    tokenizer.json:
-      sha256: 6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30
-      size_bytes: 3583228
-    tokenizer_config.json:
-      sha256: c5a7dfd44d93c5d7ed9b2ddcd7a6018e935ec7d53f1de45910ea9868e0ff1c17
-      size_bytes: 20839
+      sha256: d2fba19997da698157196ba16f5fcb30a97a7551cef6845a0f3d743ee19c6129
+      size_bytes: 929
+    vocab.json:
+      sha256: 06b4d46c8e752d410213d9548eb27a54db70fda0319b6271fb8d59dead5e1cab
+      size_bytes: 898822
+    merges.txt:
+      sha256: 1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5
+      size_bytes: 456318
     special_tokens_map.json:
-      sha256: ea97ecdbcc73713039d8d64dbb05e3689495c96657fbd9a18f5bed381be81049
-      size_bytes: 694
+      sha256: 378eb3bf733eb16e65792d7e3fda5b8a4631387ca04d2015199c4d4f22ae554d
+      size_bytes: 239
   cache_dir: /opt/news-models
   download_timeout: 900
   max_model_bytes: 2147483648
   device: auto
   dtype: float32
+  training_mode: full
   threads: 4
   max_length: 512
   batch_size: 4
@@ -42,10 +43,9 @@ student_encoder:
   incremental_epochs: 1
   max_steps: null
   log_every_steps: 50
-  learning_rate: 0.0001
-  head_learning_rate: 0.0003
-  # Предобученную NLI-проекцию меняем медленнее нового классификатора.
-  pretrained_head_learning_rate: 0.00003
+  learning_rate: 0.00001
+  head_learning_rate: 0.001
+  warmup_ratio: 0.1
   weight_decay: 0.01
   max_grad_norm: 1.0
   lora_rank: 8
@@ -53,5 +53,5 @@ student_encoder:
   lora_dropout: 0.05
   train_lora: true
   distillation_temperature: 1.0
-  gradient_checkpointing: false
+  gradient_checkpointing: true
   seed: 42

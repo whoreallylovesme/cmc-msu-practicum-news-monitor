@@ -88,7 +88,8 @@ jobs:
           docker compose exec -T ml python - <<'PY'
           from pathlib import Path
           root = Path("/opt/news-models")
-          weights = [path for path in root.rglob("*.safetensors") if path.is_file()]
+          weights = [path for pattern in ("*.safetensors", "*.bin")
+                     for path in root.rglob(pattern) if path.is_file()]
           assert weights, "The neural student did not cache its required weights"
           assert not list(root.rglob("*.gguf")), "The student unexpectedly downloaded a GGUF teacher"
           PY

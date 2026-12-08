@@ -1,4 +1,4 @@
-"""Entity-conditioned ModernBERT with a frozen backbone and two-level story/comment LoRA student."""
+"""Entity-conditioned Hugging Face encoders for two-level story/comment classification."""
 
 import copy
 from contextlib import nullcontext
@@ -26,6 +26,7 @@ INPUT_FORMAT = "target-input-type-story-comment-v3"
 FORMAT_VERSION = 3
 PROBABILITY_MODEL = "coarse-factorized"
 COMPANIONS = ("config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json")
+WEIGHT_FILES = ("model.safetensors", "pytorch_model.bin")
 _RUNTIME = None
 
 
@@ -33,15 +34,22 @@ def prepare(config):
     settings = copy.deepcopy(config["student_encoder"])
     weights = settings["model_weights"]
     if weights.get("is_local") and Path(weights["path"]).expanduser().is_dir():
-        weights["path"] = str(Path(weights["path"]).expanduser() / "model.safetensors")
+        directory = Path(weights["path"]).expanduser()
+        weights["path"] = str(next((directory / name for name in WEIGHT_FILES if (directory / name).is_file()),
+                                   directory / WEIGHT_FILES[0]))
     if not weights.get("is_local"):
         parts = urlsplit(weights["path"]).path.split("/")
         if "resolve" in parts:
             revision = parts[parts.index("resolve") + 1]
             if len(revision) != 40 or any(value not in "0123456789abcdef" for value in revision.lower()):
                 raise ValueError("Hugging Face assets require an immutable commit revision")
-    files = {"model.safetensors": weights}
-    for name in COMPANIONS:
+    weight_name = "pytorch_model.bin" if urlsplit(weights["path"]).path.endswith(".bin") else "model.safetensors"
+    files = {weight_name: weights}
+    companions = settings.get("companion_assets")
+    names = tuple(dict.fromkeys(("config.json", *(companions if companions is not None else COMPANIONS))))
+    if any(Path(name).name != name or name in WEIGHT_FILES for name in names):
+        raise ValueError("Companion assets must use plain, non-weight filenames")
+    for name in names:
         spec = copy.deepcopy(settings.get("companion_assets", {}).get(name, {}))
         spec.setdefault("is_local", weights["is_local"])
         if "path" not in spec:
@@ -54,12 +62,18 @@ def prepare(config):
             spec["path"] = str(path)
             if not spec.get("sha256"):
                 spec.update(sha256=file_sha256(path), size_bytes=path.stat().st_size)
-        maximum = int(settings.get("max_model_bytes", 2 * 1024 ** 3)) if name == "model.safetensors" else 16 * 1024 ** 2
+        maximum = int(settings.get("max_model_bytes", 2 * 1024 ** 3)) if name in WEIGHT_FILES else 16 * 1024 ** 2
         checked = asset_spec(spec, max_bytes=maximum)
         files[name] = {
             "path": checked.path, "is_local": checked.is_local,
             "sha256": checked.sha256, "size_bytes": checked.size_bytes,
         }
+    training_mode = settings.get("training_mode", "lora")
+    if training_mode not in {"lora", "full"}:
+        raise ValueError("Student training_mode must be lora or full")
+    input_order = settings.get("input_order", "target_document")
+    if input_order not in {"target_document", "document_target"}:
+        raise ValueError("Student input_order must be target_document or document_target")
     return {
         "files": files,
         "cache_dir": str(Path(settings.get("cache_dir", ".local-data/student-models")).expanduser()),
@@ -70,6 +84,8 @@ def prepare(config):
         "threads": int(settings.get("threads", 4)),
         "max_length": int(settings.get("max_length", 512)),
         "batch_size": int(settings.get("batch_size", 4)),
+        "training_mode": training_mode,
+        "input_order": input_order,
     }
 
 
@@ -83,7 +99,7 @@ def _model_directory(bundle):
     directory = cache / digest
     directory.mkdir(parents=True, exist_ok=True)
     for name, source in bundle["files"].items():
-        spec = asset_spec(source, max_bytes=bundle["max_model_bytes"] if name == "model.safetensors" else 16 * 1024 ** 2)
+        spec = asset_spec(source, max_bytes=bundle["max_model_bytes"] if name in WEIGHT_FILES else 16 * 1024 ** 2)
         path = ensure_asset(spec, cache / "assets", suffix=Path(name).suffix, timeout=bundle["download_timeout"])
         destination = directory / name
         if not destination.is_symlink() or destination.resolve() != path.resolve():
@@ -92,8 +108,8 @@ def _model_directory(bundle):
             temporary.symlink_to(path.resolve())
             os.replace(temporary, destination)
     with (directory / "config.json").open() as handle:
-        if json.load(handle).get("model_type") != "modernbert":
-            raise ValueError("The student requires a ModernBERT encoder checkpoint")
+        if json.load(handle).get("model_type") not in {"modernbert", "roberta", "deberta-v2"}:
+            raise ValueError("The student requires a supported ModernBERT, RoBERTa or DeBERTa encoder checkpoint")
     return directory
 
 
@@ -104,14 +120,19 @@ def _device(bundle, torch):
         raise ValueError("Student device must be auto, cpu, mps or cuda") from error
 
 
-def _dropout_overrides(value):
+def _dropout_overrides(value, model_type="modernbert"):
     if value is None:
         return {}
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value < 1:
         raise ValueError("Student dropout must be null or a finite number in [0, 1)")
-    return {name: float(value) for name in (
+    names = (
         "embedding_dropout", "attention_dropout", "mlp_dropout", "classifier_dropout",
-    )}
+    ) if model_type == "modernbert" else (
+        "hidden_dropout_prob", "attention_probs_dropout_prob", "pooler_dropout",
+    ) if model_type == "deberta-v2" else (
+        "hidden_dropout_prob", "attention_probs_dropout_prob", "classifier_dropout",
+    )
+    return {name: float(value) for name in names}
 
 
 def _load(bundle, lora, state=None, dropout=None):
@@ -121,35 +142,69 @@ def _load(bundle, lora, state=None, dropout=None):
 
     torch.set_num_threads(bundle["threads"])
     directory = _model_directory(bundle)
+    source_config = json.loads((directory / "config.json").read_text())
+    model_type = source_config["model_type"]
+    source_labels = {int(key): str(value).lower() for key, value in source_config.get("id2label", {}).items()}
+    preserve_sentiment = model_type in {"roberta", "deberta-v2"} and source_labels == {
+        0: "negative", 1: "neutral", 2: "positive",
+    }
     tokenizer = AutoTokenizer.from_pretrained(directory, local_files_only=True, trust_remote_code=False)
     model, loading = AutoModelForSequenceClassification.from_pretrained(
-        directory, num_labels=4, local_files_only=True, trust_remote_code=False,
-        use_safetensors=True, attn_implementation="sdpa", reference_compile=False,
+        directory, num_labels=3 if preserve_sentiment else 4, local_files_only=True, trust_remote_code=False,
+        use_safetensors="model.safetensors" in bundle["files"],
+        attn_implementation="eager" if model_type == "deberta-v2" else "sdpa",
         ignore_mismatched_sizes=True, output_loading_info=True,
-        **_dropout_overrides(dropout),
+        **({"reference_compile": False} if model_type == "modernbert" else {}),
+        **_dropout_overrides(dropout, model_type),
     )
-    classifier = {"classifier.weight", "classifier.bias"}
+    classifier = ({"classifier.weight", "classifier.bias"} if model_type != "roberta"
+                  else {"classifier.out_proj.weight", "classifier.out_proj.bias"})
     mismatched = set(loading["mismatched_keys"])
     missing = set(loading["missing_keys"])
     unexpected = set(loading["unexpected_keys"])
-    if (mismatched - classifier or missing - classifier
-            or unexpected - {"decoder.weight", "decoder.bias"} or loading.get("error_msgs")):
+    ignored = {"decoder.weight", "decoder.bias"} if model_type == "modernbert" else (
+        {"deberta.embeddings.position_ids"} if model_type == "deberta-v2" else set()
+    )
+    if (mismatched - classifier or missing - classifier or unexpected - ignored or loading.get("error_msgs")):
         raise ValueError("Student checkpoint may only initialize or resize its output classifier; encoder and head must match")
     if mismatched:
         LOGGER.info("Initialized four-class output classifier from a checkpoint with a different label count")
-    targets = [name for name, module in model.named_modules()
-               if isinstance(module, torch.nn.Linear) and name.endswith((".attn.Wqkv", ".attn.Wo"))]
-    if not targets:
-        raise ValueError("ModernBERT attention projections were not found")
-    heads = [name for name in ("head", "classifier") if hasattr(model, name)]
-    model = get_peft_model(model, LoraConfig(
-        task_type="SEQ_CLS", r=lora["rank"], lora_alpha=lora["alpha"],
-        lora_dropout=lora["dropout"], target_modules=targets, modules_to_save=heads, bias="none",
-    ))
-    if state is not None:
-        if set(state) != set(get_peft_model_state_dict(model)):
-            raise ValueError("Student adapter snapshot does not match its architecture")
-        set_peft_model_state_dict(model, {name: torch.from_numpy(value.copy()) for name, value in state.items()})
+    if preserve_sentiment:
+        original = model.classifier.out_proj if model_type == "roberta" else model.classifier
+        expanded = torch.nn.Linear(original.in_features, 4)
+        with torch.no_grad():
+            expanded.weight[:3].copy_(original.weight)
+            expanded.bias[:3].copy_(original.bias)
+            expanded.weight[3].zero_()
+            expanded.bias[3].zero_()
+        if model_type == "roberta":
+            model.classifier.out_proj = expanded
+        else:
+            model.classifier = expanded
+        model.config.num_labels = model.num_labels = 4
+    if bundle.get("training_mode", "lora") not in {"lora", "full"}:
+        raise ValueError("Student training_mode must be lora or full")
+    if bundle.get("training_mode", "lora") == "lora":
+        suffixes = (".attn.Wqkv", ".attn.Wo") if model_type == "modernbert" else (
+            ".attention.self.query_proj", ".attention.self.value_proj",
+        ) if model_type == "deberta-v2" else (
+            ".attention.self.query", ".attention.self.value",
+        )
+        targets = [name for name, module in model.named_modules()
+                   if isinstance(module, torch.nn.Linear) and name.endswith(suffixes)]
+        if not targets:
+            raise ValueError("Student attention projections were not found")
+        heads = [name for name in ("head", "pooler", "classifier") if hasattr(model, name)]
+        model = get_peft_model(model, LoraConfig(
+            task_type="SEQ_CLS", r=lora["rank"], lora_alpha=lora["alpha"],
+            lora_dropout=lora["dropout"], target_modules=targets, modules_to_save=heads, bias="none",
+        ))
+        if state is not None:
+            if set(state) != set(get_peft_model_state_dict(model)):
+                raise ValueError("Student adapter snapshot does not match its architecture")
+            set_peft_model_state_dict(model, {name: torch.from_numpy(value.copy()) for name, value in state.items()})
+    elif state is not None:
+        model.load_state_dict({name: torch.from_numpy(value.copy()) for name, value in state.items()}, strict=True)
     if bundle["dtype"] not in {"float32", "bfloat16"}:
         raise ValueError("Student dtype must be float32 or bfloat16")
     device = _device(bundle, torch)
@@ -182,8 +237,10 @@ def _examples(items, entity, aliases, input_type="comment"):
 
 def _batch(tokenizer, items, entity, aliases, bundle, device, input_type="comment"):
     targets, documents = _examples(items, entity, aliases, input_type=input_type)
+    document_first = bundle.get("input_order", "target_document") == "document_target"
     encoded = tokenizer(
-        targets, documents, max_length=bundle["max_length"], truncation="only_second",
+        documents if document_first else targets, targets if document_first else documents,
+        max_length=bundle["max_length"], truncation="only_first" if document_first else "only_second",
         padding=True, return_tensors="pt", return_token_type_ids=False,
     )
     return {name: value.to(device) for name, value in encoded.items()}
@@ -192,8 +249,9 @@ def _batch(tokenizer, items, entity, aliases, bundle, device, input_type="commen
 def _state(model):
     from peft import get_peft_model_state_dict
 
-    return {name: value.detach().float().cpu().numpy().copy()
-            for name, value in get_peft_model_state_dict(model).items()}
+    state = get_peft_model_state_dict(model) if hasattr(model, "peft_config") else model.state_dict()
+    return {name: (value.detach().float() if value.is_floating_point() else value.detach()).cpu().numpy().copy()
+            for name, value in state.items()}
 
 
 def _validate_artifact(artifact):
@@ -202,7 +260,7 @@ def _validate_artifact(artifact):
     if artifact.get("input_format") != INPUT_FORMAT or artifact.get("format_version") != FORMAT_VERSION:
         raise ValueError("Unsupported Student input_format/format_version; retrain a two-level artifact")
     if artifact.get("kind") != "encoder" or artifact.get("probability_model") != PROBABILITY_MODEL:
-        raise ValueError("Only coarse-factorized ModernBERT encoder artifacts are supported")
+        raise ValueError("Only coarse-factorized encoder artifacts are supported")
 
 
 def _identity(artifact):
@@ -214,6 +272,8 @@ def _identity(artifact):
         "training": artifact.get("training"), "runtime": {
             name: artifact["encoder"][name] for name in ("device", "dtype", "max_length", "threads")
         },
+        "training_mode": artifact["encoder"].get("training_mode", "lora"),
+        "input_order": artifact["encoder"].get("input_order", "target_document"),
     }, sort_keys=True).encode())
     for name, value in sorted(artifact["state"].items()):
         digest.update(name.encode())
@@ -320,14 +380,14 @@ def _snapshot(model, bundle, lora, entity, aliases, training, statistic):
     }
 
 
-def _optimizer_groups(named, learning_rate, head_learning_rate, pretrained_head_learning_rate=None):
+def _optimizer_groups(named, learning_rate, head_learning_rate, pretrained_head_learning_rate=None, *, full=False):
     pretrained_rate = head_learning_rate if pretrained_head_learning_rate is None else float(pretrained_head_learning_rate)
     groups = [{"params": [], "lr": learning_rate},
               {"params": [], "lr": head_learning_rate},
               {"params": [], "lr": pretrained_rate}]
     shared_head = []
     for name, parameter in named:
-        if ".lora_" in name:
+        if ".lora_" in name or full and not {"head", "classifier", "pooler"} & set(name.split(".")):
             groups[0]["params"].append(parameter)
         else:
             shared_head.append(parameter)
@@ -342,6 +402,7 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
     global _RUNTIME
     settings = config["student_encoder"]
     bundle = prepare(config)
+    full = bundle["training_mode"] == "full"
     entity = str(config.get("entity") or "").strip()
     aliases = list(config.get("aliases", []))
     if stories is None or story_targets is None:
@@ -371,6 +432,10 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
         if (prior.get("kind") != "encoder" or not isinstance(prior.get("encoder"), dict)
                 or prior.get("probability_model") != PROBABILITY_MODEL):
             raise ValueError("Student base, entity or LoRA architecture changed; train from scratch")
+        if prior["encoder"].get("training_mode", "lora") != bundle["training_mode"]:
+            raise ValueError("Student training mode changed; train from scratch")
+        if prior["encoder"].get("input_order", "target_document") != bundle["input_order"]:
+            raise ValueError("Student input order changed; train from scratch")
         if (_base_identity(prior["encoder"]) != _base_identity(bundle)
                 or prior["entity"] != entity or prior["lora"] != lora):
             raise ValueError("Student base, entity or LoRA architecture changed; train from scratch")
@@ -382,6 +447,10 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
     temperature = float(settings.get("distillation_temperature", 1.0))
     if epochs < 1 or accumulation < 1 or not np.isfinite(temperature) or temperature <= 0:
         raise ValueError("Student epochs, accumulation and distillation temperature must be positive")
+    warmup_ratio = settings.get("warmup_ratio", 0.)
+    if (isinstance(warmup_ratio, bool) or not isinstance(warmup_ratio, (int, float))
+            or not math.isfinite(warmup_ratio) or not 0 <= warmup_ratio < 1):
+        raise ValueError("Student warmup_ratio must be a finite number in [0, 1)")
     train_lora = settings.get("train_lora", True)
     amp_dtype = settings.get("amp_dtype")
     if type(train_lora) is not bool:
@@ -400,7 +469,7 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
         if torch.backends.mps.is_available():
             torch.mps.empty_cache()
         model, tokenizer, device = _load(bundle, lora, prior["state"] if prior is not None else None, dropout=dropout)
-        if not train_lora:
+        if not train_lora and not full:
             for name, parameter in model.named_parameters():
                 if ".lora_" in name:
                     parameter.requires_grad_(False)
@@ -417,10 +486,10 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
         pretrained_head_learning_rate = (head_learning_rate if pretrained_head_learning_rate is None
                                          else float(pretrained_head_learning_rate))
         optimizer = torch.optim.AdamW(
-            _optimizer_groups(named, learning_rate, head_learning_rate, pretrained_head_learning_rate),
+            _optimizer_groups(named, learning_rate, head_learning_rate, pretrained_head_learning_rate, full=full),
             weight_decay=float(settings.get("weight_decay", 0.01)),
         )
-        LOGGER.info("Student encoder: frozen backbone, AMP %s", amp_dtype or "disabled")
+        LOGGER.info("Student encoder: %s fine-tuning, AMP %s", bundle["training_mode"], amp_dtype or "disabled")
         model.train()
         tagged = [("comment", index) for index in range(len(items))]
         tagged += [("story", index) for index in range(len(stories))]
@@ -431,6 +500,13 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
         planned_steps = epochs * math.ceil(count / accumulation)
         if max_steps is not None:
             planned_steps = min(planned_steps, max_steps)
+        scheduler = None
+        if warmup_ratio:
+            from transformers import get_linear_schedule_with_warmup
+
+            scheduler = get_linear_schedule_with_warmup(
+                optimizer, max(1, round(planned_steps * warmup_ratio)), planned_steps,
+            )
         log_every = int(settings.get("log_every_steps", 50))
         training_started = time.perf_counter()
         training = {}
@@ -470,6 +546,8 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
                 if (batch_index + 1) % accumulation == 0 or batch_index + 1 == count:
                     torch.nn.utils.clip_grad_norm_([parameter for _, parameter in named], float(settings.get("max_grad_norm", 1.0)))
                     optimizer.step()
+                    if scheduler is not None:
+                        scheduler.step()
                     optimizer.zero_grad(set_to_none=True)
                     steps += 1
                     if steps == 1 or log_every > 0 and steps % log_every == 0:
@@ -486,7 +564,9 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
                         "seed": seed, "gradient_accumulation": accumulation,
                         "distillation_temperature": temperature,
                         "gradient_checkpointing": bool(settings.get("gradient_checkpointing", False)),
-                        "amp_dtype": amp_dtype, "probability_model": PROBABILITY_MODEL,
+                         "amp_dtype": amp_dtype, "probability_model": PROBABILITY_MODEL,
+                         "training_mode": bundle["training_mode"],
+                         "warmup_ratio": float(warmup_ratio),
                         **balancing,
                         "optimizer": {"name": "AdamW", "state_restored": False,
                                       "learning_rate": learning_rate,
@@ -511,17 +591,20 @@ def fit(items, targets, config, prior=None, on_epoch=None, *, stories=None, stor
         model.eval()
         artifact = _snapshot(model, bundle, lora, entity, aliases, training, config.get("score_statistic", "mean"))
         _RUNTIME = (_identity(artifact), model, tokenizer, device)
+        checkpoint_bytes = sum(value.nbytes for value in artifact["state"].values())
         optimization = {
             "trainable_parameters": sum(parameter.numel() for _, parameter in named),
             "total_parameters": sum(parameter.numel() for parameter in model.parameters()),
-            "adapter_bytes": sum(value.nbytes for value in artifact["state"].values()),
+            "adapter_bytes": 0 if full else checkpoint_bytes, "checkpoint_bytes": checkpoint_bytes,
             "epochs": completed_epochs, "epochs_requested": epochs, "max_steps": max_steps,
             "iterations": steps, "examples_seen": seen, "objective": total_loss / batches,
-            "warm_started": prior is not None, "base_encoder_frozen": True,
+            "warm_started": prior is not None, "base_encoder_frozen": not full,
+            "training_mode": bundle["training_mode"],
+            "warmup_ratio": float(warmup_ratio),
             "training_method": "Story relevance soft binary Teacher F; comment joint Teacher A-F coarse KL distillation",
             "amp_dtype": amp_dtype, "probability_model": PROBABILITY_MODEL,
             **balancing,
-            "encoder_sha256": bundle["files"]["model.safetensors"]["sha256"],
+            "encoder_sha256": next(bundle["files"][name]["sha256"] for name in WEIGHT_FILES if name in bundle["files"]),
             "elapsed_seconds": time.perf_counter() - started, "device": device,
             "optimizer": copy.deepcopy(training["optimizer"]),
         }

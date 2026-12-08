@@ -55,5 +55,15 @@ class StudentOptimizerTests(unittest.TestCase):
         for (name, parameter), expected_rate in zip(named, expected_rates, strict=True):
             # Unit gradients make the first AdamW update equal to lr/(1+eps).
             torch.testing.assert_close(before[name] - parameter,
-                                       torch.full_like(parameter, expected_rate / (1 + epsilon)),
-                                       rtol=1e-8, atol=1e-12)
+                                        torch.full_like(parameter, expected_rate / (1 + epsilon)),
+                                        rtol=1e-8, atol=1e-12)
+
+    def test_full_finetuning_gives_backbone_and_classifier_distinct_rates(self):
+        names = ["roberta.embeddings.word_embeddings.weight", "classifier.dense.weight",
+                 "roberta.encoder.layer.0.attention.self.query.weight", "classifier.out_proj.weight"]
+        named = [(name, torch.nn.Parameter(torch.ones(2))) for name in names]
+        groups = neural._optimizer_groups(named, 1e-5, 1e-3, full=True)
+        actual = {id(parameter): group["lr"] for group in groups for parameter in group["params"]}
+        self.assertEqual(len(actual), len(named))
+        for name, parameter in named:
+            self.assertEqual(actual[id(parameter)], 1e-3 if name.startswith("classifier.") else 1e-5)
